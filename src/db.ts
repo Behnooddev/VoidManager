@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, PersonalDetails, Person, PersonDraft, PersonTag, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, PersonalDetails, Person, PersonDraft, PersonTag, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -75,6 +75,52 @@ export async function setPersonTag(person: Person, tag: PersonTag, assigned: boo
   else await db.execute("DELETE FROM person_tags WHERE person_id=$1 AND tag_id=$2", [person.id, tag.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
   await logActivity(assigned ? "tag.assigned" : "tag.unassigned", person.id, `${assigned ? "Added" : "Removed"} tag “${tag.name}” ${assigned ? "to" : "from"} ${displayName(person)}`);
+}
+
+export async function listGroups(type?: GroupRecord["group_type"]) {
+  const db = await database();
+  const base = `SELECT g.*, COUNT(CASE WHEN p.deleted_at IS NULL THEN p.id END) AS member_count
+    FROM groups g LEFT JOIN group_members gm ON gm.group_id=g.id
+    LEFT JOIN people p ON p.id=gm.person_id`;
+  const where = type ? " WHERE g.group_type=$1" : "";
+  return db.select<GroupRecord[]>(`${base}${where} GROUP BY g.id ORDER BY g.name COLLATE NOCASE`, type ? [type] : undefined);
+}
+
+export async function listGroupMembers(groupId: string) {
+  const db = await database();
+  return db.select<Person[]>(
+    `SELECT p.* FROM people p JOIN group_members gm ON gm.person_id=p.id
+     WHERE gm.group_id=$1 AND p.archived_at IS NULL AND p.deleted_at IS NULL ORDER BY p.last_name COLLATE NOCASE,p.first_name COLLATE NOCASE`,
+    [groupId],
+  );
+}
+
+export async function saveGroup(name: string, description: string, color: string, icon: string, existingId?: string) {
+  const db = await database();
+  const normalized = name.trim();
+  if (!normalized) throw new Error("Enter a name for this group.");
+  if (existingId) {
+    await db.execute("UPDATE groups SET name=$1, description=$2, color=$3, icon=$4 WHERE id=$5", [normalized, description.trim(), color, icon, existingId]);
+    await logActivity("group.updated", existingId, `Updated group “${normalized}”`, "group");
+  } else {
+    const id = crypto.randomUUID();
+    await db.execute("INSERT INTO groups (id,name,description,group_type,color,icon) VALUES ($1,$2,$3,'manual',$4,$5)", [id, normalized, description.trim(), color, icon]);
+    await logActivity("group.created", id, `Created group “${normalized}”`, "group");
+  }
+}
+
+export async function deleteGroup(group: GroupRecord) {
+  const db = await database();
+  await db.execute("DELETE FROM groups WHERE id=$1", [group.id]);
+  await logActivity("group.deleted", group.id, `Deleted group “${group.name}”`, "group");
+}
+
+export async function setGroupMember(group: GroupRecord, person: Person, assigned: boolean) {
+  const db = await database();
+  if (assigned) await db.execute("INSERT OR IGNORE INTO group_members (group_id,person_id) VALUES ($1,$2)", [group.id, person.id]);
+  else await db.execute("DELETE FROM group_members WHERE group_id=$1 AND person_id=$2", [group.id, person.id]);
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
+  await logActivity(assigned ? "group.member.added" : "group.member.removed", group.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "group");
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {

@@ -37,4 +37,5 @@ export type CustomFieldType = "text" | "multiline" | "number" | "date" | "boolea
 export type CustomField = { id: string; label: string; section_key: string; field_type: CustomFieldType; options_json: string; position: number; value: string | null };
 export type TagRecord = { id: string; name: string; color: string; created_at: string; people_count: number };
 export type PersonTag = Pick<TagRecord, "id" | "name" | "color">;
+export type GroupRecord = { id: string; name: string; description: string; group_type: "manual" | "smart" | "suggested"; color: string; icon: string; cover_image: string; created_at: string; member_count: number };
 export type Activity = { id: string; action: string; entity_type: string; entity_id: string | null; description: string; created_at: string };

@@ -103,6 +103,15 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 4,
+            description: "manual group presentation",
+            sql: r#"
+                ALTER TABLE groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'users';
+                ALTER TABLE groups ADD COLUMN cover_image TEXT NOT NULL DEFAULT '';
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().add_migrations("sqlite:voidmanager.db", migrations).build())
