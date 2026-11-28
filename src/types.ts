@@ -6,7 +6,22 @@ export type Person = {
   nickname: string;
   date_of_birth: string | null;
   occupation: string;
+  place_of_birth: string;
+  gender: string;
+  father_name: string;
+  mother_name: string;
+  phone_numbers: string;
+  email_addresses: string;
+  national_id: string;
+  address: string;
   city: string;
+  country: string;
+  education: string;
+  workplace: string;
+  blood_group: string;
+  marital_status: string;
+  relationship_status: string;
+  website: string;
   notes: string;
   favorite: number;
   archived_at: string | null;
@@ -16,4 +31,8 @@ export type Person = {
 };
 
 export type PersonDraft = Pick<Person, "first_name" | "middle_name" | "last_name" | "nickname" | "date_of_birth" | "occupation" | "city" | "notes">;
+export type PersonalDetails = Pick<Person, "place_of_birth" | "gender" | "father_name" | "mother_name" | "phone_numbers" | "email_addresses" | "national_id" | "address" | "country" | "city" | "occupation" | "education" | "workplace" | "blood_group" | "marital_status" | "relationship_status" | "website">;
+export type Characteristic = { id: string; person_id: string; category: string; value: string; created_at: string; updated_at: string };
+export type CustomFieldType = "text" | "multiline" | "number" | "date" | "boolean" | "email" | "phone" | "url" | "select" | "multi_select";
+export type CustomField = { id: string; label: string; section_key: string; field_type: CustomFieldType; options_json: string; position: number; value: string | null };
 export type Activity = { id: string; action: string; entity_type: string; entity_id: string | null; description: string; created_at: string };

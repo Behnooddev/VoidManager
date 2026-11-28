@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { isTauri } from "@tauri-apps/api/core";
-import type { Activity, Person, PersonDraft } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, PersonalDetails, Person, PersonDraft } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -31,9 +31,9 @@ export async function getDashboardData() {
   return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities };
 }
 
-async function logActivity(action: string, id: string, description: string) {
+async function logActivity(action: string, id: string, description: string, entityType = "person") {
   const db = await database();
-  await db.execute("INSERT INTO activities (id, action, entity_type, entity_id, description) VALUES ($1, $2, 'person', $3, $4)", [crypto.randomUUID(), action, id, description]);
+  await db.execute("INSERT INTO activities (id, action, entity_type, entity_id, description) VALUES ($1, $2, $3, $4, $5)", [crypto.randomUUID(), action, entityType, id, description]);
 }
 
 export async function savePerson(draft: PersonDraft, existingId?: string) {
@@ -47,6 +47,78 @@ export async function savePerson(draft: PersonDraft, existingId?: string) {
     await db.execute("INSERT INTO people (id, first_name, middle_name, last_name, nickname, date_of_birth, occupation, city, notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [id, ...values]);
     await logActivity("person.created", id, `Created ${[draft.first_name, draft.last_name].filter(Boolean).join(" ") || "profile"}`);
   }
+}
+
+export async function updatePersonalDetails(person: Person, details: PersonalDetails) {
+  const db = await database();
+  await db.execute(
+    `UPDATE people SET place_of_birth=$1, gender=$2, father_name=$3, mother_name=$4,
+     phone_numbers=$5, email_addresses=$6, national_id=$7, address=$8, country=$9,
+     city=$10, occupation=$11, education=$12, workplace=$13, blood_group=$14,
+     marital_status=$15, relationship_status=$16, website=$17,
+     updated_at=CURRENT_TIMESTAMP WHERE id=$18`,
+    [details.place_of_birth, details.gender, details.father_name, details.mother_name,
+      details.phone_numbers, details.email_addresses, details.national_id, details.address,
+      details.country, details.city, details.occupation, details.education, details.workplace,
+      details.blood_group, details.marital_status, details.relationship_status, details.website, person.id],
+  );
+  await logActivity("person.personal_data.updated", person.id, `Updated personal data for ${displayName(person)}`);
+}
+
+export async function listCharacteristics(personId: string) {
+  const db = await database();
+  return db.select<Characteristic[]>("SELECT * FROM characteristics WHERE person_id=$1 ORDER BY category COLLATE NOCASE, value COLLATE NOCASE", [personId]);
+}
+
+export async function addCharacteristic(person: Person, category: string, value: string) {
+  const db = await database();
+  await db.execute("INSERT INTO characteristics (id, person_id, category, value) VALUES ($1,$2,$3,$4)", [crypto.randomUUID(), person.id, category.trim(), value.trim()]);
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
+  await logActivity("person.characteristic.added", person.id, `Added ${category.trim().toLocaleLowerCase()} to ${displayName(person)}`);
+}
+
+export async function removeCharacteristic(item: Characteristic) {
+  const db = await database();
+  await db.execute("DELETE FROM characteristics WHERE id=$1", [item.id]);
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [item.person_id]);
+  await logActivity("person.characteristic.removed", item.person_id, `Removed a ${item.category.toLocaleLowerCase()} from a profile`);
+}
+
+export async function listCustomFields(personId: string, section = "personal") {
+  const db = await database();
+  return db.select<CustomField[]>(
+    `SELECT d.id, d.label, d.section_key, d.field_type, d.options_json, d.position, v.value
+     FROM custom_field_definitions d LEFT JOIN custom_field_values v
+       ON v.field_id=d.id AND v.person_id=$1
+     WHERE d.section_key=$2 ORDER BY d.position, d.label COLLATE NOCASE`,
+    [personId, section],
+  );
+}
+
+export async function addCustomField(label: string, type: CustomFieldType, options: string[] = []) {
+  const normalized = label.trim();
+  if (!normalized) throw new Error("Enter a name for this custom field.");
+  if ((type === "select" || type === "multi_select") && options.length === 0) throw new Error("Add at least one option for this selection field.");
+  const db = await database();
+  const id = crypto.randomUUID();
+  await db.execute("INSERT INTO custom_field_definitions (id, label, field_type, options_json, position) VALUES ($1,$2,$3,$4,(SELECT COALESCE(MAX(position),0)+1 FROM custom_field_definitions WHERE section_key='personal'))", [id, normalized, type, JSON.stringify(options)]);
+  await logActivity("custom_field.created", id, `Created custom field “${normalized}”`, "custom_field");
+}
+
+export async function saveCustomFieldValue(person: Person, field: CustomField, value: string) {
+  const db = await database();
+  await db.execute(
+    `INSERT INTO custom_field_values (person_id, field_id, value) VALUES ($1,$2,$3)
+     ON CONFLICT(person_id, field_id) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`,
+    [person.id, field.id, value],
+  );
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
+}
+
+export async function deleteCustomField(field: CustomField) {
+  const db = await database();
+  await db.execute("DELETE FROM custom_field_definitions WHERE id=$1", [field.id]);
+  await logActivity("custom_field.deleted", field.id, `Deleted custom field “${field.label}” and its saved values`, "custom_field");
 }
 
 export async function setFavorite(person: Person) {

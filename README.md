@@ -9,11 +9,13 @@ VoidManager is an offline-first Windows desktop information manager. This reposi
 - Tauri 2 + React + TypeScript + Vite desktop shell.
 - SQLite database initialized through a versioned migration in the application local data directory.
 - Local people records with create, edit, search, favorite, archive, trash, restore, and confirmed permanent-delete actions.
+- Dedicated person profile with overview, personal data, and characteristics sections. Personal details and characteristics are stored in SQLite through a second migration.
+- Reusable custom-field definitions and per-person values are stored separately from the fixed people columns. Text, multiline, number, date, boolean, email, phone, URL, single-choice, and multiple-choice types are supported.
 - Dashboard counts and a local activity log for profile changes.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Groups, tags, and activity tables are part of the initial database model. Their management screens and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
+Group and tag tables are part of the initial database model. Their management screens, relationships, sources, files, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
 
 ## Development
 
@@ -30,7 +32,7 @@ Create a Windows installer with:
 npm run tauri build
 ```
 
-The database is named `voidmanager.db` and is managed by the Tauri SQL plugin under the app's local application data directory. User data is not stored beside the installed binaries.
+The database is named `voidmanager.db` and is managed by the Tauri SQL plugin under `%LOCALAPPDATA%\VoidRoot\VoidManager`. User data is not stored beside the installed binaries.
 
 ## Roadmap
 

@@ -46,6 +46,63 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 2,
+            description: "personal details and characteristics",
+            sql: r#"
+                ALTER TABLE people ADD COLUMN place_of_birth TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN gender TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN father_name TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN mother_name TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN phone_numbers TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN email_addresses TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN national_id TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN address TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN country TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN education TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN workplace TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN blood_group TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN marital_status TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN relationship_status TEXT NOT NULL DEFAULT '';
+                ALTER TABLE people ADD COLUMN website TEXT NOT NULL DEFAULT '';
+                CREATE TABLE characteristics (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    category TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX characteristics_person_idx ON characteristics(person_id, category);
+            "#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "flexible custom field definitions and values",
+            sql: r#"
+                CREATE TABLE custom_field_definitions (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    label TEXT NOT NULL,
+                    section_key TEXT NOT NULL DEFAULT 'personal',
+                    field_type TEXT NOT NULL CHECK (field_type IN ('text','multiline','number','date','boolean','email','phone','url','select','multi_select')),
+                    options_json TEXT NOT NULL DEFAULT '[]',
+                    position INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(section_key, label)
+                );
+                CREATE TABLE custom_field_values (
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    field_id TEXT NOT NULL REFERENCES custom_field_definitions(id) ON DELETE CASCADE,
+                    value TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (person_id, field_id)
+                );
+                CREATE INDEX custom_fields_section_idx ON custom_field_definitions(section_key, position, label);
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().add_migrations("sqlite:voidmanager.db", migrations).build())
