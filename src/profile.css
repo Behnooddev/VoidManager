@@ -40,6 +40,26 @@
 .profile-groups-planned > span:nth-child(2) { display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .profile-groups-planned strong { color: #c2c7bc; font-size: 9px; }
 .profile-groups-planned small { color: #7f867e; font-size: 8.5px; }
+.relationship-list { display: flex; flex-direction: column; border: 1px solid #2a302c; border-radius: 6px; overflow: hidden; }
+.relationship-card { min-height: 69px; display: flex; align-items: center; gap: 10px; padding: 9px 11px; background: rgba(255,255,255,.01); border-bottom: 1px solid rgba(255,255,255,.045); }
+.relationship-card:last-child { border-bottom: 0; }
+.relationship-avatar { width: 35px; height: 35px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid #5b5034; border-radius: 9px; background: linear-gradient(145deg,#453c2a,#25251e); color: #d5c271; font: 600 10px var(--display); }
+.relationship-content { flex: 1; min-width: 0; }
+.relationship-title { display: flex; align-items: center; gap: 7px; }
+.relationship-title strong { color: #d3d6ce; font-size: 10px; font-weight: 600; }
+.relationship-title span { padding: 3px 6px; border: 1px solid #45422f; border-radius: 9px; background: rgba(194,164,74,.07); color: #bca956; font-size: 7.5px; }
+.relationship-content p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 4px 0 0; color: #929890; font-size: 8.5px; }
+.relationship-content > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; color: #737b73; font-size: 8px; }
+.relationship-actions { display: flex; gap: 2px; }
+.relationship-actions .icon-button { width: 25px; height: 25px; }
+.relationship-actions .relationship-delete:hover { color: #d58e83; }
+.relationship-empty { min-height: 205px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 7px; }
+.relationship-empty > strong { color: #c7cbc2; font-size: 10px; }
+.relationship-empty > span { color: #7d847d; font-size: 9px; }
+.relationship-empty .button { margin-top: 6px; }
+.relationship-modal select { height: 34px; border: 1px solid #303632; border-radius: 5px; background: #0f1312; color: #dfe0d8; padding: 0 9px; font-size: 10px; color-scheme: dark; }
+.relationship-modal .form-field textarea { height: 62px; padding: 8px 9px; resize: vertical; }
+.relationship-modal select:focus { outline: 0; border-color: #948044; box-shadow: 0 0 0 2px rgba(190,163,77,.12); }
 .profile-section { border: 1px solid #262c29; border-radius: 7px; background: linear-gradient(145deg,rgba(22,26,24,.94),rgba(16,19,18,.98)); padding: 19px 20px; }
 .profile-section-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 17px; }
 .section-kicker { color: #8c835a; font: 8px var(--mono); letter-spacing: 1px; }

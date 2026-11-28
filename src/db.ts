@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, PersonalDetails, Person, PersonDraft, PersonTag, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, PersonalDetails, Person, PersonDraft, PersonTag, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -121,6 +121,109 @@ export async function setGroupMember(group: GroupRecord, person: Person, assigne
   else await db.execute("DELETE FROM group_members WHERE group_id=$1 AND person_id=$2", [group.id, person.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
   await logActivity(assigned ? "group.member.added" : "group.member.removed", group.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "group");
+}
+
+export async function listRelationshipTypes() {
+  const db = await database();
+  return db.select<RelationshipType[]>("SELECT id,name FROM relationship_types ORDER BY name COLLATE NOCASE");
+}
+
+export async function addRelationshipType(name: string) {
+  const db = await database();
+  const normalized = name.trim();
+  if (!normalized) throw new Error("Enter a relationship type.");
+  const id = crypto.randomUUID();
+  await db.execute("INSERT INTO relationship_types (id,name) VALUES ($1,$2)", [id, normalized]);
+  await logActivity("relationship_type.created", id, `Created relationship type “${normalized}”`, "relationship_type");
+  return { id, name: normalized };
+}
+
+export async function listRelationships(personId: string) {
+  const db = await database();
+  return db.select<RelationshipRecord[]>(
+    `SELECT r.*, rt.name AS type_name,
+       CASE WHEN r.person_id=$1 THEN p2.first_name ELSE p1.first_name END AS related_first_name,
+       CASE WHEN r.person_id=$1 THEN p2.last_name ELSE p1.last_name END AS related_last_name,
+       CASE WHEN r.person_id=$1 THEN p2.nickname ELSE p1.nickname END AS related_nickname,
+       CASE WHEN r.person_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction
+     FROM relationships r
+     JOIN relationship_types rt ON rt.id=r.relationship_type_id
+     JOIN people p1 ON p1.id=r.person_id
+     JOIN people p2 ON p2.id=r.related_person_id
+     WHERE r.person_id=$1 OR r.related_person_id=$1
+     ORDER BY r.date_added DESC, related_last_name COLLATE NOCASE`,
+    [personId],
+  );
+}
+
+export async function saveRelationship(person: Person, relatedPersonId: string, relationshipTypeId: string, description: string, dateAdded: string, notes: string, existing?: RelationshipRecord) {
+  const db = await database();
+  if (existing) {
+    const personId = existing.direction === "incoming" ? relatedPersonId : person.id;
+    const otherId = existing.direction === "incoming" ? person.id : relatedPersonId;
+    await db.execute("UPDATE relationships SET person_id=$1, related_person_id=$2, relationship_type_id=$3, description=$4, date_added=$5, notes=$6, updated_at=CURRENT_TIMESTAMP WHERE id=$7", [personId, otherId, relationshipTypeId, description.trim(), dateAdded, notes.trim(), existing.id]);
+  } else {
+    await db.execute("INSERT INTO relationships (id,person_id,related_person_id,relationship_type_id,description,date_added,notes) VALUES ($1,$2,$3,$4,$5,$6,$7)", [crypto.randomUUID(), person.id, relatedPersonId, relationshipTypeId, description.trim(), dateAdded, notes.trim()]);
+  }
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 OR id=$2", [person.id, relatedPersonId]);
+  await logActivity(existing ? "relationship.updated" : "relationship.created", person.id, `${existing ? "Updated" : "Added"} a relationship for ${displayName(person)}`);
+}
+
+export async function deleteRelationship(person: Person, relation: RelationshipRecord) {
+  const db = await database();
+  await db.execute("DELETE FROM relationships WHERE id=$1", [relation.id]);
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 OR id=$2", [relation.person_id, relation.related_person_id]);
+  await logActivity("relationship.deleted", person.id, `Removed the ${relation.type_name.toLocaleLowerCase()} relationship from ${displayName(person)}`);
+}
+
+export async function searchPeople(query: string, mode: SearchMatchMode, scope: SearchScope, includeArchived = false) {
+  const db = await database();
+  const safePattern = query.trim().replace(/[\\%_]/g, "\\$&");
+  const value = mode === "exact" ? query.trim() : `%${safePattern}%`;
+  const match = (column: string) => mode === "exact"
+    ? `LOWER(COALESCE(${column},''))=LOWER($1)`
+    : `COALESCE(${column},'') LIKE $1 ESCAPE '\\' COLLATE NOCASE`;
+  const personal = ["p.first_name", "p.middle_name", "p.last_name", "p.nickname", "p.date_of_birth", "p.place_of_birth", "p.gender", "p.father_name", "p.mother_name", "p.phone_numbers", "p.email_addresses", "p.national_id", "p.address", "p.city", "p.country", "p.occupation", "p.education", "p.workplace", "p.blood_group", "p.marital_status", "p.relationship_status", "p.website", "p.notes"];
+  const conditions: string[] = [];
+  if (scope === "all" || scope === "personal") conditions.push(`(${personal.map(match).join(" OR ")})`);
+  if (scope === "all" || scope === "characteristics") conditions.push(`EXISTS (SELECT 1 FROM characteristics c WHERE c.person_id=p.id AND (${match("c.category")} OR ${match("c.value")}))`);
+  if (scope === "all" || scope === "custom_fields") conditions.push(`EXISTS (SELECT 1 FROM custom_field_values v JOIN custom_field_definitions d ON d.id=v.field_id WHERE v.person_id=p.id AND (${match("d.label")} OR ${match("v.value")}))`);
+  if (scope === "all" || scope === "relationships") conditions.push(`EXISTS (SELECT 1 FROM relationships r JOIN relationship_types rt ON rt.id=r.relationship_type_id JOIN people other ON other.id=CASE WHEN r.person_id=p.id THEN r.related_person_id ELSE r.person_id END WHERE (r.person_id=p.id OR r.related_person_id=p.id) AND (${match("rt.name")} OR ${match("r.description")} OR ${match("other.first_name")} OR ${match("other.last_name")}))`);
+  if (scope === "all" || scope === "groups_tags") conditions.push(`(EXISTS (SELECT 1 FROM person_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.person_id=p.id AND ${match("t.name")}) OR EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.person_id=p.id AND ${match("g.name")}))`);
+  return db.select<Person[]>(
+    `SELECT DISTINCT p.* FROM people p WHERE p.deleted_at IS NULL ${includeArchived ? "" : "AND p.archived_at IS NULL"} AND (${conditions.join(" OR ")}) ORDER BY p.updated_at DESC LIMIT 250`,
+    [value],
+  );
+}
+
+export async function addSearchHistory(query: string, mode: SearchMatchMode, scope: SearchScope) {
+  const db = await database();
+  await db.execute("INSERT INTO search_history (id,query,match_mode,scope) VALUES ($1,$2,$3,$4)", [crypto.randomUUID(), query.trim(), mode, scope]);
+  await db.execute("DELETE FROM search_history WHERE id NOT IN (SELECT id FROM search_history ORDER BY created_at DESC LIMIT 20)");
+}
+
+export async function listSearchHistory() {
+  const db = await database();
+  return db.select<SearchHistory[]>("SELECT * FROM search_history ORDER BY created_at DESC LIMIT 20");
+}
+
+export async function listSavedSearches() {
+  const db = await database();
+  return db.select<SavedSearch[]>("SELECT * FROM saved_searches ORDER BY name COLLATE NOCASE");
+}
+
+export async function saveSearch(name: string, query: string, mode: SearchMatchMode, scope: SearchScope) {
+  const db = await database();
+  const normalized = name.trim();
+  if (!normalized) throw new Error("Enter a name for this saved search.");
+  await db.execute("INSERT INTO saved_searches (id,name,query,match_mode,scope) VALUES ($1,$2,$3,$4,$5)", [crypto.randomUUID(), normalized, query.trim(), mode, scope]);
+  await logActivity("search.saved", normalized, `Saved search “${normalized}”`, "search");
+}
+
+export async function deleteSavedSearch(search: SavedSearch) {
+  const db = await database();
+  await db.execute("DELETE FROM saved_searches WHERE id=$1", [search.id]);
+  await logActivity("search.deleted", search.id, `Deleted saved search “${search.name}”`, "search");
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {

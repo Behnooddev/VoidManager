@@ -112,6 +112,62 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 5,
+            description: "structured person relationships",
+            sql: r#"
+                CREATE TABLE relationship_types (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO relationship_types (id,name) VALUES
+                    ('relationship-family','Family member'),
+                    ('relationship-friend','Friend'),
+                    ('relationship-colleague','Colleague'),
+                    ('relationship-classmate','Classmate'),
+                    ('relationship-business','Business partner');
+                CREATE TABLE relationships (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    related_person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    relationship_type_id TEXT NOT NULL REFERENCES relationship_types(id) ON DELETE RESTRICT,
+                    description TEXT NOT NULL DEFAULT '',
+                    date_added TEXT NOT NULL DEFAULT (date('now')),
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CHECK (person_id <> related_person_id),
+                    UNIQUE (person_id, related_person_id, relationship_type_id)
+                );
+                CREATE INDEX relationships_person_idx ON relationships(person_id, related_person_id);
+            "#,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 6,
+            description: "saved searches and local search history",
+            sql: r#"
+                CREATE TABLE search_history (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    query TEXT NOT NULL,
+                    match_mode TEXT NOT NULL CHECK (match_mode IN ('partial','exact')),
+                    scope TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX search_history_created_idx ON search_history(created_at DESC);
+                CREATE TABLE saved_searches (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    query TEXT NOT NULL,
+                    match_mode TEXT NOT NULL CHECK (match_mode IN ('partial','exact')),
+                    scope TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().add_migrations("sqlite:voidmanager.db", migrations).build())
