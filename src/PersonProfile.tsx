@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, BriefcaseBusiness, CalendarDays, Check, ChevronRight, CircleUserRound, FileText, Heart, MapPin, Plus, ShieldCheck, Trash2, UserRound, UsersRound } from "lucide-react";
-import { addCharacteristic, addCustomField, deleteCustomField, displayName, listCharacteristics, listCustomFields, removeCharacteristic, saveCustomFieldValue, updatePersonalDetails } from "./db";
-import type { Characteristic, CustomField, CustomFieldType, PersonalDetails, Person } from "./types";
+import { ArrowLeft, BriefcaseBusiness, CalendarDays, Check, ChevronRight, CircleUserRound, FileText, Heart, MapPin, Plus, ShieldCheck, Tag as TagIcon, Trash2, UserRound, UsersRound } from "lucide-react";
+import { addCharacteristic, addCustomField, deleteCustomField, displayName, listCharacteristics, listCustomFields, listPersonTags, listTags, removeCharacteristic, saveCustomFieldValue, setPersonTag, updatePersonalDetails } from "./db";
+import type { Characteristic, CustomField, CustomFieldType, PersonalDetails, Person, PersonTag, TagRecord } from "./types";
 import "./profile.css";
 
 const tabs = ["Overview", "Personal Data", "Characteristics", "Relationships", "Groups & Tags", "Files & Documents", "Social Data", "Sources & Evidence", "Activity History"] as const;
@@ -36,6 +36,8 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
   const [fieldLabel, setFieldLabel] = useState("");
   const [fieldType, setFieldType] = useState<CustomFieldType>("text");
   const [fieldOptions, setFieldOptions] = useState("");
+  const [tagLibrary, setTagLibrary] = useState<TagRecord[]>([]);
+  const [personTags, setPersonTags] = useState<PersonTag[]>([]);
   const [category, setCategory] = useState(categories[0]);
   const [customCategory, setCustomCategory] = useState("");
   const [value, setValue] = useState("");
@@ -50,6 +52,11 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
       setCustomFields(fields);
       setCustomValues(Object.fromEntries(fields.map((field) => [field.id, field.value ?? ""])));
     }).catch((e: unknown) => setError(e instanceof Error ? e.message : "Unable to load custom fields."));
+  }, [activeTab, person.id]);
+  useEffect(() => {
+    if (activeTab !== "Groups & Tags") return;
+    void Promise.all([listTags(), listPersonTags(person.id)]).then(([all, assigned]) => { setTagLibrary(all); setPersonTags(assigned); })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Unable to load profile tags."));
   }, [activeTab, person.id]);
   useEffect(() => {
     if (activeTab !== "Overview" && activeTab !== "Characteristics") return;
@@ -110,6 +117,14 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to remove the custom field."); }
   }
 
+  async function toggleTag(tag: PersonTag, assigned: boolean) {
+    try {
+      await setPersonTag(person, tag, assigned);
+      setPersonTags((current) => assigned ? [...current, tag].sort((a, b) => a.name.localeCompare(b.name)) : current.filter((entry) => entry.id !== tag.id));
+      setMessage(assigned ? `Added “${tag.name}”` : `Removed “${tag.name}”`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to update the tag assignment."); }
+  }
+
   function renderCustomValue(field: CustomField) {
     const current = customValues[field.id] ?? "";
     const update = (next: string) => setCustomValues((values) => ({ ...values, [field.id]: next }));
@@ -130,6 +145,7 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
     {activeTab === "Overview" && <Overview person={person} items={items} onTab={setActiveTab}/>}
     {activeTab === "Personal Data" && <section className="profile-section"><div className="profile-section-heading"><div><span className="section-kicker">01 / IDENTITY & DETAILS</span><h2>Personal data</h2><p>Optional details are saved only when you choose to add them.</p></div></div><form onSubmit={saveDetails}><div className="profile-detail-grid">{detailFields.map((field) => <label key={field.key} className={`detail-field${field.wide ? " detail-wide" : ""}`}><span>{field.label}</span>{field.key === "phone_numbers" || field.key === "email_addresses" || field.key === "address" ? <textarea value={details[field.key]} onChange={(event) => setDetails((current) => ({ ...current, [field.key]: event.target.value }))} placeholder={field.key.includes("phone") ? "One per line" : field.key.includes("email") ? "One per line" : ""}/> : <input type={field.type ?? "text"} value={details[field.key]} onChange={(event) => setDetails((current) => ({ ...current, [field.key]: event.target.value }))}/>}</label>)}</div><div className="profile-form-footer"><span><ShieldCheck size={14}/> Values remain unverified unless you document a source.</span><button className="button button-primary" disabled={saving}>{saving ? "Saving…" : <><Check size={15}/> Save personal data</>}</button></div></form><div className="profile-notice"><CircleUserRound size={16}/><span><strong>Names and general notes</strong><small>Use “Edit name & notes” above to update the profile name, nickname, date of birth, and general notes.</small></span><button onClick={onEdit}>Edit profile <ChevronRight size={13}/></button></div><div className="custom-fields-section"><div className="custom-fields-heading"><div><span className="section-kicker">FLEXIBLE PROFILE DATA</span><h3>Custom fields</h3><p>Fields are reusable across profiles. Their values stay specific to this person.</p></div><button className="button button-secondary" onClick={() => { setError(""); setFieldModal(true); }}><Plus size={14}/> Add custom field</button></div>{customFields.length ? <div className="custom-fields-grid">{customFields.map((field) => <label className="detail-field custom-field" key={field.id}><span>{field.label}<small>{field.field_type.replace("_", " ")}</small><button type="button" aria-label={`Delete ${field.label}`} onClick={() => void removeCustomField(field)}><Trash2 size={12}/></button></span>{renderCustomValue(field)}</label>)}</div> : <div className="custom-fields-empty">No custom fields yet. Add one for information that does not fit the built-in profile fields.</div>}</div></section>}
     {activeTab === "Characteristics" && <section className="profile-section"><div className="profile-section-heading"><div><span className="section-kicker">02 / PERSONAL CONTEXT</span><h2>Characteristics</h2><p>Record interests, skills, languages, and other details in your own words.</p></div></div><form className="characteristic-form" onSubmit={addItem}><label><span>Category</span><select value={category} onChange={(event) => setCategory(event.target.value)}>{categories.map((entry) => <option key={entry}>{entry}</option>)}<option>Other</option></select></label>{category === "Other" && <label><span>Custom category</span><input value={customCategory} onChange={(event) => setCustomCategory(event.target.value)} placeholder="e.g. Volunteering" maxLength={80}/></label>}<label className="characteristic-value"><span>Characteristic</span><input value={value} onChange={(event) => setValue(event.target.value)} placeholder="Add a detail…" maxLength={500}/></label><button className="button button-primary" disabled={!value.trim() || (category === "Other" && !customCategory.trim())}><Plus size={15}/> Add</button></form>{Object.keys(grouped).length ? <div className="characteristic-groups">{Object.entries(grouped).map(([group, entries]) => <div className="characteristic-group" key={group}><div className="characteristic-group-heading"><span>{group}</span><em>{entries.length}</em></div><div className="characteristic-chips">{entries.map((item) => <span className="characteristic-chip" key={item.id}>{item.value}<button aria-label={`Remove ${item.value}`} onClick={() => void deleteItem(item)}><Trash2 size={12}/></button></span>)}</div></div>)}</div> : <div className="characteristic-empty"><div className="empty-icon"><Heart size={17}/></div><strong>No characteristics yet</strong><span>Add details gradually; every entry is optional.</span></div>}</section>}
+    {activeTab === "Groups & Tags" && <section className="profile-section"><div className="profile-section-heading"><div><span className="section-kicker">03 / ORGANIZATION</span><h2>Groups & tags</h2><p>Apply flexible labels to this person. Group membership is on the roadmap.</p></div></div><div className="profile-tag-section"><div className="profile-tag-heading"><TagIcon size={15}/><span><strong>Tags</strong><small>Assign any number of existing tags to this person.</small></span></div>{tagLibrary.length ? <div className="profile-tag-list">{tagLibrary.map((tag) => { const checked = personTags.some((entry) => entry.id === tag.id); return <label className="profile-tag-option" key={tag.id}><input type="checkbox" checked={checked} onChange={(event) => void toggleTag(tag, event.target.checked)}/><span className="profile-tag-dot" style={{ background: tag.color }}/><span>{tag.name}</span></label>; })}</div> : <div className="profile-tag-empty">No tags exist yet. Create tags in the Tags section, then assign them here.</div>}{personTags.length > 0 && <div className="profile-tag-applied"><span>APPLIED</span><div className="characteristic-chips">{personTags.map((tag) => <span className="profile-tag-chip" style={{ borderColor: `${tag.color}66`, color: tag.color }} key={tag.id}># {tag.name}</span>)}</div></div>}</div><div className="profile-groups-planned"><UsersRound size={15}/><span><strong>Groups</strong><small>Manual and smart group creation is the next organization step.</small></span><span className="tab-soon">PLANNED</span></div></section>}
     {!["Overview", "Personal Data", "Characteristics"].includes(activeTab) && <section className="profile-section profile-unfinished"><div className="coming-icon"><FileText size={20}/></div><span className="coming-label">PLANNED PROFILE SECTION</span><h2>{activeTab}</h2><p>This section is on the VoidManager roadmap and is not available in this build yet.</p><button className="button button-secondary" onClick={() => setActiveTab("Overview")}>Back to overview</button></section>}
     {fieldModal && <CustomFieldModal label={fieldLabel} setLabel={setFieldLabel} type={fieldType} setType={setFieldType} options={fieldOptions} setOptions={setFieldOptions} onClose={() => setFieldModal(false)} onSubmit={createCustomField}/>}
   </div>;

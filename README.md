@@ -11,11 +11,12 @@ VoidManager is an offline-first Windows desktop information manager. This reposi
 - Local people records with create, edit, search, favorite, archive, trash, restore, and confirmed permanent-delete actions.
 - Dedicated person profile with overview, personal data, and characteristics sections. Personal details and characteristics are stored in SQLite through a second migration.
 - Reusable custom-field definitions and per-person values are stored separately from the fixed people columns. Text, multiline, number, date, boolean, email, phone, URL, single-choice, and multiple-choice types are supported.
+- Tag library supports create, rename, color changes, search, person assignment, and confirmed deletion.
 - Dashboard counts and a local activity log for profile changes.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Group and tag tables are part of the initial database model. Their management screens, relationships, sources, files, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
+Groups, relationships, sources, files, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
 
 ## Development
 

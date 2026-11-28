@@ -35,4 +35,6 @@ export type PersonalDetails = Pick<Person, "place_of_birth" | "gender" | "father
 export type Characteristic = { id: string; person_id: string; category: string; value: string; created_at: string; updated_at: string };
 export type CustomFieldType = "text" | "multiline" | "number" | "date" | "boolean" | "email" | "phone" | "url" | "select" | "multi_select";
 export type CustomField = { id: string; label: string; section_key: string; field_type: CustomFieldType; options_json: string; position: number; value: string | null };
+export type TagRecord = { id: string; name: string; color: string; created_at: string; people_count: number };
+export type PersonTag = Pick<TagRecord, "id" | "name" | "color">;
 export type Activity = { id: string; action: string; entity_type: string; entity_id: string | null; description: string; created_at: string };

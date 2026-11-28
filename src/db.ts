@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, PersonalDetails, Person, PersonDraft } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, PersonalDetails, Person, PersonDraft, PersonTag, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -29,6 +29,52 @@ export async function getDashboardData() {
     db.select<Activity[]>("SELECT * FROM activities ORDER BY created_at DESC LIMIT 6"),
   ]);
   return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities };
+}
+
+export async function listTags() {
+  const db = await database();
+  return db.select<TagRecord[]>(
+    `SELECT t.id, t.name, t.color, t.created_at, COUNT(pt.person_id) AS people_count
+     FROM tags t LEFT JOIN person_tags pt ON pt.tag_id=t.id
+     GROUP BY t.id ORDER BY t.name COLLATE NOCASE`,
+  );
+}
+
+export async function listPersonTags(personId: string) {
+  const db = await database();
+  return db.select<PersonTag[]>(
+    `SELECT t.id, t.name, t.color FROM tags t
+     JOIN person_tags pt ON pt.tag_id=t.id WHERE pt.person_id=$1
+     ORDER BY t.name COLLATE NOCASE`, [personId],
+  );
+}
+
+export async function saveTag(name: string, color: string, existingId?: string) {
+  const db = await database();
+  const normalizedName = name.trim();
+  if (!normalizedName) throw new Error("Enter a name for this tag.");
+  if (existingId) {
+    await db.execute("UPDATE tags SET name=$1, color=$2 WHERE id=$3", [normalizedName, color, existingId]);
+    await logActivity("tag.updated", existingId, `Updated tag “${normalizedName}”`, "tag");
+  } else {
+    const id = crypto.randomUUID();
+    await db.execute("INSERT INTO tags (id, name, color) VALUES ($1,$2,$3)", [id, normalizedName, color]);
+    await logActivity("tag.created", id, `Created tag “${normalizedName}”`, "tag");
+  }
+}
+
+export async function deleteTag(tag: TagRecord) {
+  const db = await database();
+  await db.execute("DELETE FROM tags WHERE id=$1", [tag.id]);
+  await logActivity("tag.deleted", tag.id, `Deleted tag “${tag.name}”`, "tag");
+}
+
+export async function setPersonTag(person: Person, tag: PersonTag, assigned: boolean) {
+  const db = await database();
+  if (assigned) await db.execute("INSERT OR IGNORE INTO person_tags (person_id, tag_id) VALUES ($1,$2)", [person.id, tag.id]);
+  else await db.execute("DELETE FROM person_tags WHERE person_id=$1 AND tag_id=$2", [person.id, tag.id]);
+  await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
+  await logActivity(assigned ? "tag.assigned" : "tag.unassigned", person.id, `${assigned ? "Added" : "Removed"} tag “${tag.name}” ${assigned ? "to" : "from"} ${displayName(person)}`);
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {
