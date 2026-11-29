@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -91,7 +91,8 @@ export async function listGroups(type?: GroupRecord["group_type"]) {
     FROM groups g LEFT JOIN group_members gm ON gm.group_id=g.id
     LEFT JOIN people p ON p.id=gm.person_id`;
   const where = type ? " WHERE g.group_type=$1" : "";
-  return db.select<GroupRecord[]>(`${base}${where} GROUP BY g.id ORDER BY g.name COLLATE NOCASE`, type ? [type] : undefined);
+  const groups = await db.select<GroupRecord[]>(`${base}${where} GROUP BY g.id ORDER BY g.name COLLATE NOCASE`, type ? [type] : undefined);
+  return Promise.all(groups.map(async (group) => group.group_type === "smart" ? { ...group, member_count: (await listSmartGroupMembers(group.id)).length } : group));
 }
 
 export async function listGroupMembers(groupId: string) {
@@ -101,6 +102,105 @@ export async function listGroupMembers(groupId: string) {
      WHERE gm.group_id=$1 AND p.archived_at IS NULL AND p.deleted_at IS NULL ORDER BY p.last_name COLLATE NOCASE,p.first_name COLLATE NOCASE`,
     [groupId],
   );
+}
+
+export async function listPersonGroups(personId: string) {
+  const db = await database();
+  return db.select<GroupRecord[]>(
+    `SELECT g.*, COUNT(DISTINCT gm2.person_id) AS member_count FROM groups g
+     JOIN group_members gm ON gm.group_id=g.id LEFT JOIN group_members gm2 ON gm2.group_id=g.id
+     WHERE gm.person_id=$1 AND g.group_type='manual' GROUP BY g.id ORDER BY g.name COLLATE NOCASE`, [personId],
+  );
+}
+
+const smartTextFields: Record<string, string> = {
+  first_name: "p.first_name", middle_name: "p.middle_name", last_name: "p.last_name", nickname: "p.nickname",
+  occupation: "p.occupation", city: "p.city", country: "p.country", education: "p.education", workplace: "p.workplace",
+  gender: "p.gender", place_of_birth: "p.place_of_birth", blood_group: "p.blood_group", marital_status: "p.marital_status",
+  relationship_status: "p.relationship_status", national_id: "p.national_id", website: "p.website", date_of_birth: "p.date_of_birth",
+  created_at: "p.created_at",
+};
+const smartOperators = new Set<SmartGroupRule["operator"]>(["contains", "equals", "starts_with", "is_empty", "is_not_empty", "before", "after", "between"]);
+
+function smartCondition(rule: SmartGroupRule, params: (string | number | null)[]) {
+  if (!smartOperators.has(rule.operator)) throw new Error("Unsupported smart group operator.");
+  const op = rule.operator;
+  if (op === "before" || op === "after" || op === "between") {
+    if (rule.field_key !== "date_of_birth" && rule.field_key !== "created_at") throw new Error("Date rules are supported for date of birth and profile creation only.");
+    if (!rule.value || (op === "between" && !rule.value_to)) throw new Error("Choose dates for this smart group rule.");
+    if (op === "before" || op === "after") { params.push(rule.value); return `${smartTextFields[rule.field_key]} ${op === "before" ? "<" : ">"} $${params.length}`; }
+    params.push(rule.value, rule.value_to); return `${smartTextFields[rule.field_key]} BETWEEN $${params.length - 1} AND $${params.length}`;
+  }
+  const predicate = (column: string) => {
+    if (op === "is_empty") return `TRIM(COALESCE(${column},''))=''`;
+    if (op === "is_not_empty") return `TRIM(COALESCE(${column},''))<>''`;
+    if (!rule.value.trim()) throw new Error("Enter a value for each smart group rule.");
+    const escaped = rule.value.trim().replace(/[\\%_]/g, "\\$&");
+    params.push(op === "contains" ? `%${escaped}%` : op === "starts_with" ? `${escaped}%` : rule.value.trim());
+    if (op === "equals") return `LOWER(COALESCE(${column},''))=LOWER($${params.length})`;
+    return `COALESCE(${column},'') LIKE $${params.length} ESCAPE '\\' COLLATE NOCASE`;
+  };
+  if (rule.field_key === "tag") {
+    if (op === "is_empty") return "NOT EXISTS (SELECT 1 FROM person_tags pt WHERE pt.person_id=p.id)";
+    if (op === "is_not_empty") return "EXISTS (SELECT 1 FROM person_tags pt WHERE pt.person_id=p.id)";
+    return `EXISTS (SELECT 1 FROM person_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.person_id=p.id AND ${predicate("t.name")})`;
+  }
+  if (rule.field_key === "characteristic") {
+    if (op === "is_empty") return "NOT EXISTS (SELECT 1 FROM characteristics c WHERE c.person_id=p.id)";
+    if (op === "is_not_empty") return "EXISTS (SELECT 1 FROM characteristics c WHERE c.person_id=p.id)";
+    return `EXISTS (SELECT 1 FROM characteristics c WHERE c.person_id=p.id AND ${predicate("c.value")})`;
+  }
+  if (rule.field_key === "relationship") {
+    if (op === "is_empty") return "NOT EXISTS (SELECT 1 FROM relationships r WHERE r.person_id=p.id OR r.related_person_id=p.id)";
+    if (op === "is_not_empty") return "EXISTS (SELECT 1 FROM relationships r WHERE r.person_id=p.id OR r.related_person_id=p.id)";
+    return `EXISTS (SELECT 1 FROM relationships r JOIN relationship_types rt ON rt.id=r.relationship_type_id WHERE (r.person_id=p.id OR r.related_person_id=p.id) AND ${predicate("rt.name")})`;
+  }
+  if (rule.field_key.startsWith("custom:")) {
+    const fieldId = rule.field_key.slice("custom:".length);
+    if (!/^[a-z0-9-]{16,64}$/i.test(fieldId)) throw new Error("Invalid custom field rule.");
+    params.push(fieldId); const fieldParam = params.length;
+    if (op === "is_empty") return `NOT EXISTS (SELECT 1 FROM custom_field_values v WHERE v.person_id=p.id AND v.field_id=$${fieldParam} AND TRIM(v.value)<>'')`;
+    if (op === "is_not_empty") return `EXISTS (SELECT 1 FROM custom_field_values v WHERE v.person_id=p.id AND v.field_id=$${fieldParam} AND TRIM(v.value)<>'')`;
+    return `EXISTS (SELECT 1 FROM custom_field_values v WHERE v.person_id=p.id AND v.field_id=$${fieldParam} AND ${predicate("v.value")})`;
+  }
+  const column = smartTextFields[rule.field_key];
+  if (!column) throw new Error("Choose a supported profile field for the smart group rule.");
+  return predicate(column);
+}
+
+export async function listCustomFieldDefinitions() {
+  const db = await database();
+  return db.select<{ id: string; label: string }[]>("SELECT id,label FROM custom_field_definitions ORDER BY label COLLATE NOCASE");
+}
+
+export async function listSmartGroupRules(groupId: string) {
+  const db = await database();
+  const [group] = await db.select<{ rule_logic: "AND" | "OR" }[]>("SELECT rule_logic FROM groups WHERE id=$1 AND group_type='smart'", [groupId]);
+  const rules = await db.select<SmartGroupRule[]>("SELECT field_key,operator,value,value_to FROM smart_group_rules WHERE group_id=$1 ORDER BY position", [groupId]);
+  return { logic: group?.rule_logic ?? "AND", rules };
+}
+
+export async function listSmartGroupMembers(groupId: string) {
+  const group = await listSmartGroupRules(groupId);
+  if (!group.rules.length) return [] as Person[];
+  const params: (string | number | null)[] = [];
+  const conditions = group.rules.map((rule) => smartCondition(rule, params));
+  const db = await database();
+  return db.select<Person[]>(`SELECT DISTINCT p.* FROM people p WHERE p.archived_at IS NULL AND p.deleted_at IS NULL AND (${conditions.join(group.logic === "OR" ? " OR " : " AND ")}) ORDER BY p.last_name COLLATE NOCASE,p.first_name COLLATE NOCASE`, params);
+}
+
+export async function saveSmartGroup(name: string, description: string, color: string, icon: string, logic: "AND" | "OR", rules: SmartGroupRule[], existingId?: string) {
+  const db = await database(); const normalized = name.trim();
+  if (!normalized) throw new Error("Enter a name for this group.");
+  if (!rules.length || rules.length > 10) throw new Error("Add between one and ten rules to a smart group.");
+  if (logic !== "AND" && logic !== "OR") throw new Error("Choose how smart group rules should match.");
+  for (const rule of rules) smartCondition(rule, []);
+  const id = existingId ?? crypto.randomUUID();
+  if (existingId) await db.execute("UPDATE groups SET name=$1,description=$2,color=$3,icon=$4,group_type='smart',rule_logic=$5 WHERE id=$6", [normalized, description.trim(), color, icon, logic, existingId]);
+  else await db.execute("INSERT INTO groups (id,name,description,group_type,color,icon,rule_logic) VALUES ($1,$2,$3,'smart',$4,$5,$6)", [id, normalized, description.trim(), color, icon, logic]);
+  await db.execute("DELETE FROM smart_group_rules WHERE group_id=$1", [id]);
+  for (const [position, rule] of rules.entries()) await db.execute("INSERT INTO smart_group_rules (id,group_id,field_key,operator,value,value_to,position) VALUES ($1,$2,$3,$4,$5,$6,$7)", [crypto.randomUUID(), id, rule.field_key, rule.operator, rule.value, rule.value_to, position]);
+  await logActivity(existingId ? "group.updated" : "group.created", id, `${existingId ? "Updated" : "Created"} smart group “${normalized}”`, "group");
 }
 
 export async function saveGroup(name: string, description: string, color: string, icon: string, existingId?: string) {

@@ -289,6 +289,25 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 9,
+            description: "smart group rule definitions",
+            sql: r#"
+                ALTER TABLE groups ADD COLUMN rule_logic TEXT NOT NULL DEFAULT 'AND' CHECK (rule_logic IN ('AND','OR'));
+                CREATE TABLE smart_group_rules (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                    field_key TEXT NOT NULL,
+                    operator TEXT NOT NULL CHECK (operator IN ('contains','equals','starts_with','is_empty','is_not_empty','before','after','between')),
+                    value TEXT NOT NULL DEFAULT '',
+                    value_to TEXT NOT NULL DEFAULT '',
+                    position INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX smart_group_rules_group_idx ON smart_group_rules(group_id, position);
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![

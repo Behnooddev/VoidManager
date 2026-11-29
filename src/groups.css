@@ -58,4 +58,16 @@
 .group-color-label { margin-bottom: -6px; color: #898f86; font: 8px var(--mono); letter-spacing: .7px; }
 .group-modal .modal-bottom > span { display: flex; align-items: center; gap: 5px; }
 .group-modal .modal-bottom b { font-size: 9px; font-weight: 500; }
+.smart-rules { display: flex; flex-direction: column; gap: 7px; padding: 11px; border: 1px solid #2b332e; border-radius: 6px; background: rgba(111,137,98,.035); }
+.smart-rules-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; color: #9ba68e; font: 7.5px var(--mono); letter-spacing: .45px; }
+.smart-rules-title select,.smart-rule-row select,.smart-rule-row input { height: 29px; min-width: 0; border: 1px solid #343b35; border-radius: 4px; background: #111513; color: #d1d4cb; padding: 0 7px; font-size: 8.5px; color-scheme: dark; }
+.smart-rules-title select { height: 27px; }
+.smart-rule-row { display: grid; grid-template-columns: minmax(95px,1fr) minmax(95px,1fr) minmax(90px,1fr) 26px; gap: 5px; align-items: center; }
+.smart-rule-row input { width: 100%; }
+.smart-rule-row input[type=date] { font-size: 8px; }
+.smart-rule-row .icon-button { width: 25px; height: 27px; color: #838b80; }
+.smart-rule-row .icon-button:hover { color: #d58e83; }
+.smart-add-rule { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: #b3a15b; padding: 5px 2px 0; font-size: 8.5px; }
+.smart-add-rule:disabled { opacity: .5; }
+.group-member-option input:disabled { opacity: .55; }
 @media(max-width:1200px) { .groups-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
