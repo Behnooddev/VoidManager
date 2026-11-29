@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, GroupSuggestion, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, GroupSuggestion, ImportDuplicate, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, PortableProfile, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -29,6 +29,73 @@ export async function getDashboardData() {
     db.select<Activity[]>("SELECT * FROM activities ORDER BY created_at DESC LIMIT 6"),
   ]);
   return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities };
+}
+
+export async function listPortablePeople(includeArchived = false) {
+  const db = await database();
+  return db.select<Person[]>(`SELECT * FROM people WHERE deleted_at IS NULL ${includeArchived ? "" : "AND archived_at IS NULL"} ORDER BY last_name COLLATE NOCASE,first_name COLLATE NOCASE`);
+}
+
+function duplicateKey(profile: PortableProfile) {
+  const nationalId = String(profile.national_id ?? "").trim().toLocaleLowerCase();
+  if (nationalId) return `id:${nationalId}`;
+  const email = String(profile.email_addresses ?? "").split(/[\n,;]+/).map((value) => value.trim().toLocaleLowerCase()).find(Boolean);
+  if (email) return `email:${email}`;
+  const first = String(profile.first_name ?? "").trim().toLocaleLowerCase(); const last = String(profile.last_name ?? "").trim().toLocaleLowerCase(); const birth = String(profile.date_of_birth ?? "").trim();
+  return first || last ? `name:${first}|${last}|${birth}` : "";
+}
+
+export async function previewImportDuplicates(profiles: PortableProfile[]): Promise<ImportDuplicate[]> {
+  const existing = await listPortablePeople(true);
+  const keys = new Map<string, string>();
+  for (const person of existing) { const key = duplicateKey(person); if (key) keys.set(key, displayName(person)); }
+  return profiles.map((profile, index) => {
+    const key = duplicateKey(profile); const matched = key ? keys.get(key) : undefined;
+    if (key && !matched) keys.set(key, [profile.first_name, profile.last_name].filter(Boolean).join(" ") || "Untitled profile");
+    const reason = key.startsWith("id:") ? "National ID" : key.startsWith("email:") ? "Email" : "Name and date of birth";
+    return { index, duplicate: Boolean(matched), matched_name: matched ?? "", reason };
+  });
+}
+
+export async function importPortableProfiles(profiles: PortableProfile[]) {
+  const db = await database();
+  const previews = await previewImportDuplicates(profiles);
+  let imported = 0; const skipped = previews.filter((item) => item.duplicate).length;
+  await db.execute("BEGIN IMMEDIATE");
+  try {
+    for (const preview of previews) {
+      if (preview.duplicate) continue;
+      const profile = profiles[preview.index];
+      const first = String(profile.first_name ?? "").trim(); const last = String(profile.last_name ?? "").trim();
+      if (!first && !last) continue;
+      const id = crypto.randomUUID();
+      await db.execute(`INSERT INTO people (id,first_name,middle_name,last_name,nickname,date_of_birth,occupation,place_of_birth,gender,father_name,mother_name,phone_numbers,email_addresses,national_id,address,city,country,education,workplace,blood_group,marital_status,relationship_status,website,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, [id, first, String(profile.middle_name ?? "").trim(), last, String(profile.nickname ?? "").trim(), profile.date_of_birth || null, String(profile.occupation ?? "").trim(), String(profile.place_of_birth ?? "").trim(), String(profile.gender ?? "").trim(), String(profile.father_name ?? "").trim(), String(profile.mother_name ?? "").trim(), String(profile.phone_numbers ?? "").trim(), String(profile.email_addresses ?? "").trim(), String(profile.national_id ?? "").trim(), String(profile.address ?? "").trim(), String(profile.city ?? "").trim(), String(profile.country ?? "").trim(), String(profile.education ?? "").trim(), String(profile.workplace ?? "").trim(), String(profile.blood_group ?? "").trim(), String(profile.marital_status ?? "").trim(), String(profile.relationship_status ?? "").trim(), String(profile.website ?? "").trim(), String(profile.notes ?? "").trim()]);
+      for (const item of profile.characteristics ?? []) if (item.category.trim() && item.value.trim()) await db.execute("INSERT INTO characteristics (id,person_id,category,value) VALUES ($1,$2,$3,$4)", [crypto.randomUUID(), id, item.category.trim().slice(0, 80), item.value.trim().slice(0, 500)]);
+      for (const tag of profile.tags ?? []) {
+        const name = String(tag.name ?? "").trim().slice(0, 80); if (!name) continue;
+        const found = await db.select<{ id: string }[]>("SELECT id FROM tags WHERE name=$1 COLLATE NOCASE", [name]); const tagId = found[0]?.id ?? crypto.randomUUID();
+        if (!found.length) await db.execute("INSERT INTO tags (id,name,color) VALUES ($1,$2,$3)", [tagId, name, tag.color ?? "#8c957c"]);
+        await db.execute("INSERT OR IGNORE INTO person_tags (person_id,tag_id) VALUES ($1,$2)", [id, tagId]);
+      }
+      await db.execute("INSERT INTO activities (id,action,entity_type,entity_id,description) VALUES ($1,'person.imported','person',$2,$3)", [crypto.randomUUID(), id, `Imported ${[first,last].filter(Boolean).join(" ") || "profile"}`]);
+      imported++;
+    }
+    await db.execute("COMMIT");
+    return { imported, skipped };
+  } catch (error) { await db.execute("ROLLBACK"); throw error; }
+}
+
+export async function exportPortableProfiles(ids: string[], includeCharacteristics: boolean, includeTags: boolean) {
+  const db = await database();
+  const people = ids.length ? await db.select<Person[]>(`SELECT * FROM people WHERE id IN (${ids.map((_, index) => `$${index + 1}`).join(",")}) ORDER BY last_name COLLATE NOCASE,first_name COLLATE NOCASE`, ids) : [];
+  const profiles: PortableProfile[] = [];
+  for (const person of people) {
+    const item: PortableProfile = { ...person };
+    if (includeCharacteristics) item.characteristics = (await listCharacteristics(person.id)).map(({ category, value }) => ({ category, value }));
+    if (includeTags) item.tags = await db.select<{ name: string; color: string }[]>("SELECT t.name,t.color FROM person_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.person_id=$1 ORDER BY t.name COLLATE NOCASE", [person.id]);
+    profiles.push(item);
+  }
+  return { format: "voidmanager.people", version: 1, exported_at: new Date().toISOString(), profiles };
 }
 
 export async function listActivity(filter = "all", query = "") {

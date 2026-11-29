@@ -21,10 +21,11 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Social profile records can store a platform, username, link, display name, associated email, notes, and an optional source. The app performs no external discovery.
 - Advanced local search covers personal data, characteristics, custom fields, relationships, groups, tags, files, sources, and social records. It supports partial or exact matching, archived profiles, recent search history, and saved searches.
 - Dashboard counts and a browsable, filterable local activity history for profile and workspace changes.
+- People import supports CSV and VoidManager JSON with a preview and duplicate skipping. People export supports CSV and JSON, with characteristics and tags available in JSON.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Import/export, backups, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
+Full-dataset portability, backups, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
 
 ## Development
 
