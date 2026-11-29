@@ -14,6 +14,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Tag library supports create, rename, color changes, search, person assignment, and confirmed deletion.
 - Manual groups support create, edit, color and icon selection, membership search, multi-profile membership, and profile-level assignment.
 - Smart groups support up to ten field, tag, characteristic, relationship, or custom-field rules with AND/OR logic. Membership is evaluated from current profile data when groups are loaded.
+- Local suggestions identify shared occupations, cities, tags, characteristics, and birth decades. A suggestion shows its reason and member profiles; it becomes a manual group only after explicit confirmation.
 - Relationships can be recorded between profiles with editable relationship types, descriptions, dates, and notes. The initial set includes family member, friend, colleague, classmate, and business partner.
 - Files can be copied into managed local storage, previewed when supported, described, associated with profile fields, and linked to a documented source as evidence. Each file is limited to 25 MB.
 - Sources can be recorded against a profile field with a name, type, description, collection date, notes, and linked evidence files. Source records document provenance and do not imply verification.
@@ -23,7 +24,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Suggested groups, import/export, backups, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
+Import/export, backups, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
 
 ## Development
 
@@ -45,8 +46,7 @@ The database is named `voidmanager.db` and is managed by the Tauri SQL plugin un
 ## Roadmap
 
 1. Complete the reusable UI system and primary navigation.
-2. Add explainable suggested groups.
-3. Add import/export and backups.
+2. Add import/export and backups.
 4. Complete remaining profile sections and release preparation.
 5. Perform the dedicated security-hardening phase before making any encryption claims.
 

@@ -1,0 +1,34 @@
+.suggestions-page { padding-bottom: 36px; }
+.suggestion-local-pill { display: inline-flex; align-items: center; gap: 6px; color: #a69b66; padding: 7px 9px; border: 1px solid rgba(190,163,77,.18); border-radius: 5px; font: 7px var(--mono); letter-spacing: .4px; }
+.suggestion-explainer { display: flex; align-items: center; gap: 10px; margin: 3px 0 14px; padding: 11px; border: 1px solid rgba(190,163,77,.15); border-radius: 6px; background: rgba(190,163,77,.035); }
+.suggestion-explainer > div { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: #c2ac5a; background: rgba(190,163,77,.08); }
+.suggestion-explainer > span { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.suggestion-explainer strong { color: #d0c591; font-size: 8.5px; font-weight: 600; }
+.suggestion-explainer small { color: #888b7e; font-size: 8px; line-height: 1.5; }
+.suggestion-explainer > button { border: 0; background: transparent; color: #b4a35d; font-size: 8px; }
+.suggestions-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; color: #818980; font-size: 8.5px; }
+.suggestions-toolbar label { width: min(250px,45%); display: flex; align-items: center; gap: 7px; height: 30px; border: 1px solid #2d332f; border-radius: 5px; color: #828a80; padding: 0 8px; }
+.suggestions-toolbar input { width: 100%; border: 0; outline: 0; background: transparent; color: #d0d4cb; font-size: 8.5px; }
+.suggestions-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.suggestion-card { min-width: 0; padding: 13px; border: 1px solid #2a302c; border-radius: 6px; background: linear-gradient(145deg,rgba(22,26,24,.94),rgba(16,19,18,.98)); }
+.suggestion-card-top { display: flex; align-items: center; justify-content: space-between; }
+.suggestion-kind { color: #9c9464; font: 7px var(--mono); letter-spacing: .7px; }
+.suggestion-count { display: inline-flex; align-items: center; gap: 4px; color: #99a18e; font: 8px var(--mono); }
+.suggestion-card h2 { margin: 7px 0 4px; color: #d9dbd2; font: 600 12px var(--display); }
+.suggestion-card > p { min-height: 26px; margin: 0; color: #858d83; font-size: 8.5px; line-height: 1.55; }
+.suggestion-people { display: flex; align-items: center; gap: 5px; min-height: 33px; margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.05); }
+.suggestion-people .person-avatar { width: 23px; height: 23px; font-size: 7px; }
+.suggestion-people > span:last-child { min-width: 0; overflow: hidden; color: #969d93; font-size: 7.5px; text-overflow: ellipsis; white-space: nowrap; }
+.suggestion-more { width: 21px; height: 21px; display: grid; place-items: center; border: 1px solid #3a403a; border-radius: 50%; color: #9da393; font: 7px var(--mono); }
+.suggestion-members { margin-top: 7px; color: #a9ad9f; font-size: 8px; }
+.suggestion-members summary { cursor: pointer; color: #92998d; }
+.suggestion-members ul { max-height: 115px; overflow: auto; margin: 6px 0; padding: 0 0 0 14px; }
+.suggestion-members li { padding: 3px 0; color: #c6c9bf; }
+.suggestion-members li small { margin-left: 7px; color: #7e867d; }
+.suggestion-create { min-height: 28px; margin-top: 8px; font-size: 8px; }
+.suggestion-alert,.suggestion-notice { margin-bottom: 10px; padding: 8px 10px; border: 1px solid rgba(175,91,75,.24); border-radius: 5px; color: #d29c91; background: rgba(126,50,42,.07); font-size: 8.5px; }
+.suggestion-notice { display: flex; align-items: center; gap: 6px; border-color: rgba(125,151,114,.2); background: rgba(103,132,96,.06); color: #aab99c; }
+.suggestions-empty { min-height: 210px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; color: #838b81; text-align: center; }
+.suggestions-empty strong { color: #c4c8be; font-size: 10px; }
+.suggestions-empty span { max-width: 390px; font-size: 8.5px; line-height: 1.5; }
+@media(max-width:850px) { .suggestions-grid { grid-template-columns: 1fr; } .suggestion-explainer { align-items: flex-start; flex-wrap: wrap; } .suggestion-explainer > button { margin-left: 40px; } }

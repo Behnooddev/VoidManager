@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, GroupSuggestion, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -201,6 +201,49 @@ export async function saveSmartGroup(name: string, description: string, color: s
   await db.execute("DELETE FROM smart_group_rules WHERE group_id=$1", [id]);
   for (const [position, rule] of rules.entries()) await db.execute("INSERT INTO smart_group_rules (id,group_id,field_key,operator,value,value_to,position) VALUES ($1,$2,$3,$4,$5,$6,$7)", [crypto.randomUUID(), id, rule.field_key, rule.operator, rule.value, rule.value_to, position]);
   await logActivity(existingId ? "group.updated" : "group.created", id, `${existingId ? "Updated" : "Created"} smart group “${normalized}”`, "group");
+}
+
+export async function listSuggestedGroups(): Promise<GroupSuggestion[]> {
+  const db = await database();
+  const people = await listPeople("active");
+  const personById = new Map(people.map((person) => [person.id, person]));
+  const buckets = new Map<string, { name: string; reason: string; category: string; ids: Set<string> }>();
+  const add = (category: string, label: string, reason: string, personId: string) => {
+    const key = `${category}:${label.trim().toLocaleLowerCase()}`;
+    if (!label.trim()) return;
+    const bucket = buckets.get(key) ?? { name: `${category}: ${label.trim()}`, reason, category, ids: new Set<string>() };
+    bucket.ids.add(personId); buckets.set(key, bucket);
+  };
+  for (const person of people) {
+    add("Occupation", person.occupation, `These profiles share the occupation “${person.occupation}”.`, person.id);
+    add("City", person.city, `These profiles list ${person.city} as their city.`, person.id);
+    if (person.date_of_birth && /^\d{4}/.test(person.date_of_birth)) { const decade = Math.floor(Number(person.date_of_birth.slice(0, 4)) / 10) * 10; add("Birth decade", `${decade}s`, `These profiles were born in the ${decade}s.`, person.id); }
+  }
+  const [tagLinks, characteristics] = await Promise.all([
+    db.select<{ person_id: string; name: string }[]>("SELECT pt.person_id,t.name FROM person_tags pt JOIN tags t ON t.id=pt.tag_id JOIN people p ON p.id=pt.person_id WHERE p.archived_at IS NULL AND p.deleted_at IS NULL"),
+    db.select<{ person_id: string; category: string; value: string }[]>("SELECT c.person_id,c.category,c.value FROM characteristics c JOIN people p ON p.id=c.person_id WHERE p.archived_at IS NULL AND p.deleted_at IS NULL"),
+  ]);
+  for (const item of tagLinks) add("Tag", item.name, `These profiles share the “${item.name}” tag.`, item.person_id);
+  for (const item of characteristics) add(item.category, item.value, `These profiles share the ${item.category.toLocaleLowerCase()} “${item.value}”.`, item.person_id);
+  return [...buckets.entries()].map(([id, bucket]) => ({ id, name: bucket.name, reason: bucket.reason, category: bucket.category, people: [...bucket.ids].map((personId) => personById.get(personId)).filter((person): person is Person => Boolean(person)) }))
+    .filter((suggestion) => suggestion.people.length >= 2)
+    .sort((a, b) => b.people.length - a.people.length || a.name.localeCompare(b.name))
+    .slice(0, 24);
+}
+
+export async function createGroupFromSuggestion(suggestion: GroupSuggestion) {
+  const db = await database();
+  const existing = await db.select<{ id: string }[]>("SELECT id FROM groups WHERE name=$1 COLLATE NOCASE", [suggestion.name]);
+  if (existing.length) throw new Error(`A group named “${suggestion.name}” already exists. Rename it before using this suggestion.`);
+  const id = crypto.randomUUID();
+  await db.execute("BEGIN IMMEDIATE");
+  try {
+    await db.execute("INSERT INTO groups (id,name,description,group_type,color,icon) VALUES ($1,$2,$3,'manual','#8ba178','users')", [id, suggestion.name, suggestion.reason]);
+    for (const person of suggestion.people) await db.execute("INSERT INTO group_members (group_id,person_id) VALUES ($1,$2)", [id, person.id]);
+    await db.execute("INSERT INTO activities (id,action,entity_type,entity_id,description) VALUES ($1,$2,$3,$4,$5)", [crypto.randomUUID(), "group.suggestion.accepted", "group", id, `Created “${suggestion.name}” from a local group suggestion`]);
+    await db.execute("COMMIT");
+    return id;
+  } catch (error) { await db.execute("ROLLBACK"); throw error; }
 }
 
 export async function saveGroup(name: string, description: string, color: string, icon: string, existingId?: string) {

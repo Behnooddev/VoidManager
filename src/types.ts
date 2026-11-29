@@ -39,6 +39,7 @@ export type TagRecord = { id: string; name: string; color: string; created_at: s
 export type PersonTag = Pick<TagRecord, "id" | "name" | "color">;
 export type GroupRecord = { id: string; name: string; description: string; group_type: "manual" | "smart" | "suggested"; color: string; icon: string; cover_image: string; rule_logic: "AND" | "OR"; created_at: string; member_count: number };
 export type SmartGroupRule = { id?: string; field_key: string; operator: "contains" | "equals" | "starts_with" | "is_empty" | "is_not_empty" | "before" | "after" | "between"; value: string; value_to: string };
+export type GroupSuggestion = { id: string; name: string; reason: string; category: string; people: Person[] };
 export type RelationshipType = { id: string; name: string };
 export type RelationshipRecord = { id: string; person_id: string; related_person_id: string; relationship_type_id: string; type_name: string; description: string; date_added: string; notes: string; related_first_name: string; related_last_name: string; related_nickname: string; direction: "outgoing" | "incoming" };
 export type SearchScope = "all" | "personal" | "characteristics" | "custom_fields" | "relationships" | "groups_tags" | "files_sources" | "social";
