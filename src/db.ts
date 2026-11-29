@@ -22,13 +22,20 @@ export async function listPeople(scope: "active" | "archived" | "trash" | "favor
 
 export async function getDashboardData() {
   const db = await database();
-  const [[people], [groups], [tags], activities] = await Promise.all([
+  const [[people], [groups], [tags], activities, [files], [completion]] = await Promise.all([
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM people WHERE archived_at IS NULL AND deleted_at IS NULL"),
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM groups"),
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM tags"),
     db.select<Activity[]>("SELECT * FROM activities ORDER BY created_at DESC LIMIT 6"),
+    db.select<{ count: number; bytes: number }[]>("SELECT COUNT(*) AS count, COALESCE(SUM(file_size),0) AS bytes FROM managed_files"),
+    db.select<{ percent: number }[]>(`SELECT COALESCE(ROUND(AVG(
+      (CASE WHEN first_name<>'' THEN 1 ELSE 0 END + CASE WHEN last_name<>'' THEN 1 ELSE 0 END +
+       CASE WHEN date_of_birth IS NOT NULL AND date_of_birth<>'' THEN 1 ELSE 0 END + CASE WHEN occupation<>'' THEN 1 ELSE 0 END +
+       CASE WHEN city<>'' THEN 1 ELSE 0 END + CASE WHEN phone_numbers<>'' THEN 1 ELSE 0 END +
+       CASE WHEN email_addresses<>'' THEN 1 ELSE 0 END + CASE WHEN country<>'' THEN 1 ELSE 0 END) / 8.0
+    ) * 100),0) AS percent FROM people WHERE archived_at IS NULL AND deleted_at IS NULL`),
   ]);
-  return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities };
+  return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities, files: files?.count ?? 0, storageBytes: files?.bytes ?? 0, completion: completion?.percent ?? 0 };
 }
 
 export async function listPortablePeople(includeArchived = false) {
@@ -540,6 +547,18 @@ export async function deleteProfileSource(source: ProfileSource) {
 export async function listManagedFiles(personId: string) {
   const db = await database();
   return db.select<ManagedFile[]>("SELECT * FROM managed_files WHERE person_id=$1 ORDER BY created_at DESC", [personId]);
+}
+
+export async function listAllManagedFiles() {
+  const db = await database();
+  return db.select<(ManagedFile & { person_name: string })[]>(`SELECT f.*, TRIM(p.first_name || ' ' || p.middle_name || ' ' || p.last_name) AS person_name
+    FROM managed_files f JOIN people p ON p.id=f.person_id ORDER BY f.created_at DESC LIMIT 1000`);
+}
+
+export async function getPerson(personId: string) {
+  const db = await database();
+  const rows = await db.select<Person[]>("SELECT * FROM people WHERE id=$1", [personId]);
+  return rows[0] ?? null;
 }
 
 export async function addManagedFile(file: Omit<ManagedFile, "created_at">) {
