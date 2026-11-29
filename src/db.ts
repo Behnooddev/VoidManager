@@ -148,12 +148,15 @@ function encodeBase64(bytes: Uint8Array) {
 export async function exportPortableWorkspace(): Promise<PortableWorkspace> {
   const snapshot = await createDatabaseSnapshot();
   const storageNames = backupFileNames(snapshot);
+  const fileMetadata = new Map(snapshot.tables.managed_files.map((row) => [String(row.storage_name), row]));
   const files: PortableWorkspace["files"] = [];
   let totalBytes = 0;
   for (const storage_name of storageNames) {
     const raw = new Uint8Array(await invoke<number[]>("read_managed_file", { storageName: storage_name }));
     totalBytes += raw.byteLength;
     if (raw.byteLength > 25 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024) throw new Error("Workspace export is limited to 25 MB per file and 100 MB of attachments in total.");
+    const metadata = fileMetadata.get(storage_name);
+    if (metadata && Number(metadata.file_size) !== raw.byteLength) throw new Error(`Attachment size does not match its database record: ${String(metadata.original_name ?? storage_name)}.`);
     files.push({ storage_name, size: raw.byteLength, base64: encodeBase64(raw) });
   }
   return { format: "voidmanager.workspace", version: 1, exported_at: new Date().toISOString(), snapshot, files };
@@ -178,7 +181,9 @@ export async function importPortableWorkspace(value: unknown) {
   const remapped = new Map<string, string>();
   for (const row of restored.tables.managed_files) {
     const oldName = String(row.storage_name ?? "");
-    if (!contents.has(oldName)) throw new Error("A managed attachment is missing from the workspace file.");
+    const content = contents.get(oldName);
+    if (!content) throw new Error("A managed attachment is missing from the workspace file.");
+    if (typeof row.file_size !== "number" || !Number.isSafeInteger(row.file_size) || row.file_size !== content.size) throw new Error(`Attachment metadata does not match the data for ${String(row.original_name ?? oldName)}.`);
     const newName = `import-${crypto.randomUUID()}.bin`;
     remapped.set(oldName, newName); row.storage_name = newName;
   }
