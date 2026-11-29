@@ -5,7 +5,7 @@ import type { Person, SavedSearch, SearchHistory, SearchMatchMode, SearchScope }
 import { displayName } from "./db";
 import "./search.css";
 
-const scopeLabels: Record<SearchScope, string> = { all: "Everything", personal: "Personal data", characteristics: "Characteristics", custom_fields: "Custom fields", relationships: "Relationships", groups_tags: "Groups & tags" };
+const scopeLabels: Record<SearchScope, string> = { all: "Everything", personal: "Personal data", characteristics: "Characteristics", custom_fields: "Custom fields", relationships: "Relationships", groups_tags: "Groups & tags", files_sources: "Files & sources" };
 function dateLabel(value: string | null) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(`${value}T00:00:00`)) : "Not added"; }
 function initials(person: Person) { return `${person.first_name[0] ?? ""}${person.last_name[0] ?? person.first_name[1] ?? ""}`.toUpperCase() || "?"; }
 

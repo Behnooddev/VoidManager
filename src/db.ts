@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
-import { isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, PersonalDetails, Person, PersonDraft, PersonTag, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, TagRecord } from "./types";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -190,6 +190,7 @@ export async function searchPeople(query: string, mode: SearchMatchMode, scope: 
   if (scope === "all" || scope === "custom_fields") conditions.push(`EXISTS (SELECT 1 FROM custom_field_values v JOIN custom_field_definitions d ON d.id=v.field_id WHERE v.person_id=p.id AND (${match("d.label")} OR ${match("v.value")}))`);
   if (scope === "all" || scope === "relationships") conditions.push(`EXISTS (SELECT 1 FROM relationships r JOIN relationship_types rt ON rt.id=r.relationship_type_id JOIN people other ON other.id=CASE WHEN r.person_id=p.id THEN r.related_person_id ELSE r.person_id END WHERE (r.person_id=p.id OR r.related_person_id=p.id) AND (${match("rt.name")} OR ${match("r.description")} OR ${match("other.first_name")} OR ${match("other.last_name")}))`);
   if (scope === "all" || scope === "groups_tags") conditions.push(`(EXISTS (SELECT 1 FROM person_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.person_id=p.id AND ${match("t.name")}) OR EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.person_id=p.id AND ${match("g.name")}))`);
+  if (scope === "all" || scope === "files_sources") conditions.push(`(EXISTS (SELECT 1 FROM managed_files f WHERE f.person_id=p.id AND (${match("f.original_name")} OR ${match("f.description")})) OR EXISTS (SELECT 1 FROM sources s WHERE s.person_id=p.id AND (${match("s.source_name")} OR ${match("s.source_type")} OR ${match("s.description")} OR ${match("s.notes")})))`);
   return db.select<Person[]>(
     `SELECT DISTINCT p.* FROM people p WHERE p.deleted_at IS NULL ${includeArchived ? "" : "AND p.archived_at IS NULL"} AND (${conditions.join(" OR ")}) ORDER BY p.updated_at DESC LIMIT 250`,
     [value],
@@ -224,6 +225,57 @@ export async function deleteSavedSearch(search: SavedSearch) {
   const db = await database();
   await db.execute("DELETE FROM saved_searches WHERE id=$1", [search.id]);
   await logActivity("search.deleted", search.id, `Deleted saved search “${search.name}”`, "search");
+}
+
+export async function listProfileSources(personId: string) {
+  const db = await database();
+  return db.select<ProfileSource[]>(
+    `SELECT s.*, COUNT(f.id) AS evidence_count FROM sources s LEFT JOIN managed_files f ON f.source_id=s.id
+     WHERE s.person_id=$1 GROUP BY s.id ORDER BY s.updated_at DESC`, [personId],
+  );
+}
+
+export async function saveProfileSource(personId: string, source: Pick<ProfileSource, "field_key" | "source_name" | "source_type" | "description" | "collected_date" | "notes">, existingId?: string) {
+  const db = await database();
+  if (!source.source_name.trim()) throw new Error("Enter a source name.");
+  if (existingId) {
+    await db.execute("UPDATE sources SET field_key=$1,source_name=$2,source_type=$3,description=$4,collected_date=$5,notes=$6,updated_at=CURRENT_TIMESTAMP WHERE id=$7 AND person_id=$8", [source.field_key, source.source_name.trim(), source.source_type, source.description.trim(), source.collected_date, source.notes.trim(), existingId, personId]);
+    await logActivity("source.updated", existingId, `Updated source “${source.source_name.trim()}”`, "source");
+    return existingId;
+  }
+  const id = crypto.randomUUID();
+  await db.execute("INSERT INTO sources (id,person_id,field_key,source_name,source_type,description,collected_date,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [id, personId, source.field_key, source.source_name.trim(), source.source_type, source.description.trim(), source.collected_date, source.notes.trim()]);
+  await logActivity("source.created", id, `Added source “${source.source_name.trim()}”`, "source");
+  return id;
+}
+
+export async function deleteProfileSource(source: ProfileSource) {
+  const db = await database();
+  await db.execute("DELETE FROM sources WHERE id=$1", [source.id]);
+  await logActivity("source.deleted", source.id, `Deleted source “${source.source_name}”`, "source");
+}
+
+export async function listManagedFiles(personId: string) {
+  const db = await database();
+  return db.select<ManagedFile[]>("SELECT * FROM managed_files WHERE person_id=$1 ORDER BY created_at DESC", [personId]);
+}
+
+export async function addManagedFile(file: Omit<ManagedFile, "created_at">) {
+  const db = await database();
+  await db.execute("INSERT INTO managed_files (id,person_id,source_id,field_key,storage_name,original_name,media_type,file_size,description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [file.id, file.person_id, file.source_id, file.field_key, file.storage_name, file.original_name, file.media_type, file.file_size, file.description]);
+  await logActivity("file.attached", file.id, `Added file “${file.original_name}”`, "file");
+}
+
+export async function updateManagedFileDescription(file: ManagedFile, description: string) {
+  const db = await database();
+  await db.execute("UPDATE managed_files SET description=$1 WHERE id=$2", [description.trim(), file.id]);
+  await logActivity("file.updated", file.id, `Updated file details for “${file.original_name}”`, "file");
+}
+
+export async function removeManagedFile(file: ManagedFile) {
+  const db = await database();
+  await db.execute("DELETE FROM managed_files WHERE id=$1", [file.id]);
+  await logActivity("file.deleted", file.id, `Removed file “${file.original_name}”`, "file");
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {
@@ -333,6 +385,8 @@ export async function movePerson(person: Person, target: "archive" | "trash" | "
 
 export async function permanentlyDelete(person: Person) {
   const db = await database();
+  const files = await listManagedFiles(person.id);
+  for (const file of files) await invoke("delete_managed_file", { storageName: file.storage_name });
   await db.execute("DELETE FROM people WHERE id=$1", [person.id]);
   await logActivity("person.deleted", person.id, `Permanently deleted ${person.first_name} ${person.last_name}`.trim());
 }

@@ -1,6 +1,73 @@
 // © 2026 BehnoodShafiei (Behnooddev) (VoidRoot)
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+fn managed_files_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let mut directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?;
+    directory.push("Documents");
+    directory.push("Files");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    Ok(directory)
+}
+
+fn safe_storage_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 120
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.'
+        })
+        && !name.contains("..")
+}
+
+#[tauri::command]
+fn store_managed_file(
+    app: tauri::AppHandle,
+    storage_name: String,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    if !safe_storage_name(&storage_name) {
+        return Err("Invalid managed file name".into());
+    }
+    if bytes.len() > 26_214_400 {
+        return Err("Files must be 25 MB or smaller".into());
+    }
+    let mut path = managed_files_dir(&app)?;
+    path.push(storage_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    use std::io::Write;
+    file.write_all(&bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<Vec<u8>, String> {
+    if !safe_storage_name(&storage_name) {
+        return Err("Invalid managed file name".into());
+    }
+    let mut path = managed_files_dir(&app)?;
+    path.push(storage_name);
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<(), String> {
+    if !safe_storage_name(&storage_name) {
+        return Err("Invalid managed file name".into());
+    }
+    let mut path = managed_files_dir(&app)?;
+    path.push(storage_name);
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let migrations = vec![
@@ -168,9 +235,51 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "managed files and field-level sources",
+            sql: r#"
+                CREATE TABLE sources (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    field_key TEXT NOT NULL DEFAULT 'profile',
+                    source_name TEXT NOT NULL,
+                    source_type TEXT NOT NULL DEFAULT 'Other',
+                    description TEXT NOT NULL DEFAULT '',
+                    collected_date TEXT,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX sources_person_field_idx ON sources(person_id, field_key);
+                CREATE TABLE managed_files (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+                    field_key TEXT NOT NULL DEFAULT 'profile',
+                    storage_name TEXT NOT NULL UNIQUE,
+                    original_name TEXT NOT NULL,
+                    media_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                    file_size INTEGER NOT NULL CHECK (file_size >= 0),
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX managed_files_person_idx ON managed_files(person_id, created_at DESC);
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
-        .plugin(tauri_plugin_sql::Builder::default().add_migrations("sqlite:voidmanager.db", migrations).build())
+        .invoke_handler(tauri::generate_handler![
+            store_managed_file,
+            read_managed_file,
+            delete_managed_file
+        ])
+        .plugin(
+            tauri_plugin_sql::Builder::default()
+                .add_migrations("sqlite:voidmanager.db", migrations)
+                .build(),
+        )
         .run(tauri::generate_context!())
         .expect("error while running VoidManager");
 }
