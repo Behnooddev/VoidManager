@@ -7,6 +7,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 ## Current implementation
 
 - Tauri 2 + React + TypeScript + Vite desktop shell.
+- VoidRoot-branded multi-size application icons and Windows NSIS bundle metadata.
 - SQLite database initialized through a versioned migration in the application local data directory.
 - Local people records with create, edit, search, favorite, archive, trash, restore, and confirmed permanent-delete actions.
 - Dedicated person profiles with local profile pictures, overview, personal data, characteristics, and per-profile activity history. Personal details and characteristics are stored in SQLite through versioned migrations.
@@ -24,6 +25,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - People import supports CSV and profile JSON with a preview and duplicate skipping. Complete-workspace JSON import/export carries all 17 database tables and managed attachment contents; importing replaces the workspace only after explicit confirmation and an automatic safety backup. Profile exports support CSV and JSON, with characteristics and tags available in JSON.
 - Backup Management creates a full local table snapshot with copies of managed files, restores a selected snapshot after creating a safety backup, and supports deleting old backups. Backups are not encrypted.
 - Settings stores startup-page and deletion-confirmation preferences locally and exposes an SQLite integrity check.
+- Dashboard welcome and profile-completion widgets can be shown or hidden from Settings.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 

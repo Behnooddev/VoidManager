@@ -7,10 +7,23 @@ fn managed_files_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, Strin
         .path()
         .app_local_data_dir()
         .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    ensure_real_directory(&directory)?;
     directory.push("Documents");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    ensure_real_directory(&directory)?;
     directory.push("Files");
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    ensure_real_directory(&directory)?;
     Ok(directory)
+}
+
+fn ensure_real_directory(path: &std::path::Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Application storage path must be a real directory".into());
+    }
+    Ok(())
 }
 
 fn safe_storage_name(name: &str) -> bool {
@@ -84,6 +97,7 @@ fn backup_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|error| error.to_string())?;
     path.push("Backups");
     std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+    ensure_real_directory(&path)?;
     Ok(path)
 }
 
@@ -326,6 +340,10 @@ fn read_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<Vec<
     }
     let mut path = managed_files_dir(&app)?;
     path.push(storage_name);
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("Managed file is not a regular local file".into());
+    }
     std::fs::read(path).map_err(|error| error.to_string())
 }
 
@@ -365,8 +383,13 @@ fn delete_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<()
     }
     let mut path = managed_files_dir(&app)?;
     path.push(storage_name);
-    if path.exists() {
-        std::fs::remove_file(path).map_err(|error| error.to_string())?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path).map_err(|error| error.to_string())?;
+        }
+        Ok(_) => return Err("Managed file is not a regular local file".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     Ok(())
 }
