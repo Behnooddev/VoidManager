@@ -21,12 +21,12 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Social profile records can store a platform, username, link, display name, associated email, notes, and an optional source. The app performs no external discovery.
 - Advanced local search covers personal data, characteristics, custom fields, relationships, groups, tags, files, sources, and social records. It supports partial or exact matching, archived profiles, recent search history, and saved searches.
 - Dashboard counts and a browsable, filterable local activity history for profile and workspace changes.
-- People import supports CSV and VoidManager JSON with a preview and duplicate skipping. People export supports CSV and JSON, with characteristics and tags available in JSON.
+- People import supports CSV and profile JSON with a preview and duplicate skipping. Complete-workspace JSON import/export carries all 17 database tables and managed attachment contents; importing replaces the workspace only after explicit confirmation and an automatic safety backup. Profile exports support CSV and JSON, with characteristics and tags available in JSON.
 - Backup Management creates a full local table snapshot with copies of managed files, restores a selected snapshot after creating a safety backup, and supports deleting old backups. Backups are not encrypted.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Full-dataset CSV/JSON portability, including linked records and attachments, remains unfinished and is labeled as such in the UI.
+Portable complete-workspace JSON is limited to 100 MB total attachment data and 25 MB per file. CSV and profile JSON remain profile-focused formats.
 
 ## Development
 
@@ -47,8 +47,7 @@ The database is named `voidmanager.db` and is managed by the Tauri SQL plugin un
 
 ## Roadmap
 
-1. Complete full-dataset CSV/JSON portability, including associated records and attachments.
-2. Finish performance and compatibility checks, installer creation, and release documentation.
-3. Perform the dedicated security-hardening phase before making any encryption claims.
+1. Finish performance and compatibility checks, installer creation, and release documentation.
+2. Perform the dedicated security-hardening phase before making any encryption claims.
 
 The current release does not encrypt the SQLite database or attachments.

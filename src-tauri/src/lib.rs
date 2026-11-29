@@ -22,6 +22,52 @@ fn safe_storage_name(name: &str) -> bool {
         && !name.contains("..")
 }
 
+fn decode_base64(value: &str) -> Result<Vec<u8>, String> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let input = value.as_bytes();
+    if input.len() % 4 != 0 {
+        return Err("Invalid base64 attachment data".into());
+    }
+    let mut output = Vec::with_capacity(input.len() / 4 * 3);
+    for (index, chunk) in input.chunks_exact(4).enumerate() {
+        let last = index + 1 == input.len() / 4;
+        let a = digit(chunk[0]).ok_or("Invalid base64 attachment data")?;
+        let b = digit(chunk[1]).ok_or("Invalid base64 attachment data")?;
+        let c = if chunk[2] == b'=' {
+            0
+        } else {
+            digit(chunk[2]).ok_or("Invalid base64 attachment data")?
+        };
+        let d = if chunk[3] == b'=' {
+            0
+        } else {
+            digit(chunk[3]).ok_or("Invalid base64 attachment data")?
+        };
+        let pad_c = chunk[2] == b'=';
+        let pad_d = chunk[3] == b'=';
+        if (pad_c && !pad_d) || ((pad_c || pad_d) && !last) {
+            return Err("Invalid base64 attachment padding".into());
+        }
+        output.push((a << 2) | (b >> 4));
+        if !pad_c {
+            output.push((b << 4) | (c >> 2));
+        }
+        if !pad_d {
+            output.push((c << 6) | d);
+        }
+    }
+    Ok(output)
+}
+
 #[derive(serde::Serialize)]
 struct BackupInfo {
     id: String,
@@ -284,6 +330,31 @@ fn read_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<Vec<
 }
 
 #[tauri::command]
+fn import_managed_file(
+    app: tauri::AppHandle,
+    storage_name: String,
+    base64_data: String,
+) -> Result<(), String> {
+    use std::io::Write;
+    if !safe_storage_name(&storage_name) || base64_data.len() > 36 * 1024 * 1024 {
+        return Err("Invalid managed file or file exceeds the 25 MB limit".into());
+    }
+    let bytes = decode_base64(&base64_data)?;
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err("Managed file exceeds the 25 MB limit".into());
+    }
+    let mut path = managed_files_dir(&app)?;
+    path.push(storage_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.write_all(&bytes).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn delete_managed_file(app: tauri::AppHandle, storage_name: String) -> Result<(), String> {
     if !safe_storage_name(&storage_name) {
         return Err("Invalid managed file name".into());
@@ -541,6 +612,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             store_managed_file,
             read_managed_file,
+            import_managed_file,
             delete_managed_file,
             create_backup,
             list_backups,

@@ -123,11 +123,71 @@ const backupColumns: Record<(typeof backupTables)[number], Set<string>> = {
   activities: new Set(["id","action","entity_type","entity_id","description","created_at"]),
 };
 export type DatabaseSnapshot = { format: "voidmanager.backup"; version: 1; schema_version: 9; created_at: string; tables: Record<string, Record<string, unknown>[]> };
+export type PortableWorkspace = { format: "voidmanager.workspace"; version: 1; exported_at: string; snapshot: DatabaseSnapshot; files: { storage_name: string; base64: string; size: number }[] };
 
 export async function createDatabaseSnapshot(): Promise<DatabaseSnapshot> {
   const db = await database(); const tables: Record<string, Record<string, unknown>[]> = {};
   for (const table of backupTables) tables[table] = await db.select<Record<string, unknown>[]>(`SELECT * FROM ${table}`);
   return { format: "voidmanager.backup", version: 1, schema_version: 9, created_at: new Date().toISOString(), tables };
+}
+
+function encodeBase64(bytes: Uint8Array) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  return btoa(binary);
+}
+
+export async function exportPortableWorkspace(): Promise<PortableWorkspace> {
+  const snapshot = await createDatabaseSnapshot();
+  const storageNames = backupFileNames(snapshot);
+  const files: PortableWorkspace["files"] = [];
+  let totalBytes = 0;
+  for (const storage_name of storageNames) {
+    const raw = new Uint8Array(await invoke<number[]>("read_managed_file", { storageName: storage_name }));
+    totalBytes += raw.byteLength;
+    if (raw.byteLength > 25 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024) throw new Error("Workspace export is limited to 25 MB per file and 100 MB of attachments in total.");
+    files.push({ storage_name, size: raw.byteLength, base64: encodeBase64(raw) });
+  }
+  return { format: "voidmanager.workspace", version: 1, exported_at: new Date().toISOString(), snapshot, files };
+}
+
+export async function importPortableWorkspace(value: unknown) {
+  if (!value || typeof value !== "object") throw new Error("This workspace file is invalid.");
+  const workspace = value as Partial<PortableWorkspace>;
+  const snapshot = workspace.snapshot;
+  if (workspace.format !== "voidmanager.workspace" || workspace.version !== 1 || !snapshot || !Array.isArray(workspace.files)) throw new Error("This is not a supported full-workspace JSON file.");
+  if (snapshot.format !== "voidmanager.backup" || snapshot.version !== 1 || snapshot.schema_version !== 9 || !snapshot.tables || !Array.isArray(snapshot.tables.managed_files)) throw new Error("This workspace file has an incompatible database schema.");
+  for (const table of backupTables) if (!Array.isArray(snapshot.tables[table])) throw new Error(`The workspace file is missing the ${table} table.`);
+  if (workspace.files.length !== snapshot.tables.managed_files.length) throw new Error("The workspace file does not contain all managed attachments.");
+  const contents = new Map<string, PortableWorkspace["files"][number]>(); let totalBytes = 0;
+  for (const file of workspace.files) {
+    if (!file || typeof file.storage_name !== "string" || typeof file.base64 !== "string" || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 25 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64) || contents.has(file.storage_name)) throw new Error("The workspace file contains an invalid attachment entry.");
+    if (Math.floor(file.base64.length * 3 / 4) - (file.base64.endsWith("==") ? 2 : file.base64.endsWith("=") ? 1 : 0) !== file.size) throw new Error("An attachment size does not match its data.");
+    totalBytes += file.size; if (totalBytes > 100 * 1024 * 1024) throw new Error("Workspace import is limited to 100 MB of attachments.");
+    contents.set(file.storage_name, file);
+  }
+  const restored = structuredClone(snapshot);
+  const remapped = new Map<string, string>();
+  for (const row of restored.tables.managed_files) {
+    const oldName = String(row.storage_name ?? "");
+    if (!contents.has(oldName)) throw new Error("A managed attachment is missing from the workspace file.");
+    const newName = `import-${crypto.randomUUID()}.bin`;
+    remapped.set(oldName, newName); row.storage_name = newName;
+  }
+  const current = await createDatabaseSnapshot(); await createLocalBackup(current);
+  const copied: string[] = [];
+  try {
+    for (const [oldName, newName] of remapped) {
+      const entry = contents.get(oldName)!;
+      await invoke("import_managed_file", { storageName: newName, base64Data: entry.base64 }); copied.push(newName);
+    }
+    await restoreDatabaseSnapshot(restored);
+    return { people: restored.tables.people.length, attachments: copied.length };
+  } catch (error) {
+    for (const storage_name of copied) await invoke("delete_managed_file", { storageName: storage_name }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function restoreDatabaseSnapshot(snapshot: DatabaseSnapshot) {
