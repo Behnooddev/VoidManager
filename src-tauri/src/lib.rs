@@ -26,6 +26,21 @@ fn ensure_real_directory(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+fn write_new_managed_file(path: std::path::PathBuf, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 fn safe_storage_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 120
@@ -70,6 +85,9 @@ fn decode_base64(value: &str) -> Result<Vec<u8>, String> {
         if (pad_c && !pad_d) || ((pad_c || pad_d) && !last) {
             return Err("Invalid base64 attachment padding".into());
         }
+        if (pad_c && b & 0x0f != 0) || (pad_d && !pad_c && c & 0x03 != 0) {
+            return Err("Invalid base64 attachment padding".into());
+        }
         output.push((a << 2) | (b >> 4));
         if !pad_c {
             output.push((b << 4) | (c >> 2));
@@ -105,6 +123,44 @@ fn safe_backup_id(id: &str) -> bool {
     id.strip_prefix("backup-")
         .map(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::{decode_base64, safe_backup_id, safe_storage_name};
+
+    #[test]
+    fn base64_decoder_handles_padding_and_binary_bytes() {
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert_eq!(decode_base64("TQ==").unwrap(), b"M");
+        assert_eq!(decode_base64("TWE=").unwrap(), b"Ma");
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(decode_base64("AP8=").unwrap(), [0u8, 255u8]);
+    }
+
+    #[test]
+    fn base64_decoder_rejects_malformed_data() {
+        assert!(decode_base64("AA=A").is_err());
+        assert!(decode_base64("AAA").is_err());
+        assert!(decode_base64("?AAA").is_err());
+        assert!(decode_base64("TR==").is_err());
+        assert!(decode_base64("TWF=").is_err());
+    }
+
+    #[test]
+    fn managed_names_cannot_escape_the_storage_directory() {
+        assert!(safe_storage_name("ab12-file_name.png"));
+        assert!(!safe_storage_name(""));
+        assert!(!safe_storage_name("../private.db"));
+        assert!(!safe_storage_name("folder/file.png"));
+    }
+
+    #[test]
+    fn backup_identifiers_accept_only_numeric_suffixes() {
+        assert!(safe_backup_id("backup-1764441000"));
+        assert!(!safe_backup_id("backup-"));
+        assert!(!safe_backup_id("backup-1/../2"));
+    }
 }
 
 #[tauri::command]
@@ -324,13 +380,7 @@ fn store_managed_file(
     }
     let mut path = managed_files_dir(&app)?;
     path.push(storage_name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| error.to_string())?;
-    use std::io::Write;
-    file.write_all(&bytes).map_err(|error| error.to_string())
+    write_new_managed_file(path, &bytes)
 }
 
 #[tauri::command]
@@ -353,7 +403,6 @@ fn import_managed_file(
     storage_name: String,
     base64_data: String,
 ) -> Result<(), String> {
-    use std::io::Write;
     if !safe_storage_name(&storage_name) || base64_data.len() > 36 * 1024 * 1024 {
         return Err("Invalid managed file or file exceeds the 25 MB limit".into());
     }
@@ -363,17 +412,7 @@ fn import_managed_file(
     }
     let mut path = managed_files_dir(&app)?;
     path.push(storage_name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
-        drop(file);
-        let _ = std::fs::remove_file(path);
-        return Err(error.to_string());
-    }
-    Ok(())
+    write_new_managed_file(path, &bytes)
 }
 
 #[tauri::command]
