@@ -2,7 +2,7 @@
 
 © 2026 BehnoodShafiei (Behnooddev) (VoidRoot)
 
-VoidManager is an offline-first Windows desktop information manager. The current build includes the desktop foundation, core profile workflows, and the first advanced search tools.
+VoidManager is an offline-first Windows desktop information manager. Version 0.1.0 includes local profile workflows, groups and tags, evidence files, advanced search, activity history, full-workspace JSON portability, and local backups.
 
 ## Current implementation
 
