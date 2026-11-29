@@ -42,6 +42,7 @@ export type SmartGroupRule = { id?: string; field_key: string; operator: "contai
 export type GroupSuggestion = { id: string; name: string; reason: string; category: string; people: Person[] };
 export type PortableProfile = Partial<Pick<Person, "first_name" | "middle_name" | "last_name" | "nickname" | "date_of_birth" | "occupation" | "place_of_birth" | "gender" | "father_name" | "mother_name" | "phone_numbers" | "email_addresses" | "national_id" | "address" | "city" | "country" | "education" | "workplace" | "blood_group" | "marital_status" | "relationship_status" | "website" | "notes">> & { characteristics?: { category: string; value: string }[]; tags?: { name: string; color?: string }[] };
 export type ImportDuplicate = { index: number; duplicate: boolean; matched_name: string; reason: string };
+export type BackupInfo = { id: string; created_at: string; snapshot_bytes: number; file_count: number };
 export type RelationshipType = { id: string; name: string };
 export type RelationshipRecord = { id: string; person_id: string; related_person_id: string; relationship_type_id: string; type_name: string; description: string; date_added: string; notes: string; related_first_name: string; related_last_name: string; related_nickname: string; direction: "outgoing" | "incoming" };
 export type SearchScope = "all" | "personal" | "characteristics" | "custom_fields" | "relationships" | "groups_tags" | "files_sources" | "social";

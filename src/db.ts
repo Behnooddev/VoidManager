@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, GroupSuggestion, ImportDuplicate, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, PortableProfile, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
+import type { Activity, BackupInfo, Characteristic, CustomField, CustomFieldType, GroupRecord, GroupSuggestion, ImportDuplicate, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, PortableProfile, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, SmartGroupRule, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -98,12 +98,75 @@ export async function exportPortableProfiles(ids: string[], includeCharacteristi
   return { format: "voidmanager.people", version: 1, exported_at: new Date().toISOString(), profiles };
 }
 
+const backupTables = ["people", "groups", "tags", "characteristics", "custom_field_definitions", "custom_field_values", "group_members", "person_tags", "relationship_types", "relationships", "search_history", "saved_searches", "sources", "managed_files", "social_profiles", "smart_group_rules", "activities"] as const;
+const restoreDeleteOrder = [...backupTables].reverse();
+const restoreInsertOrder = backupTables;
+const backupColumns: Record<(typeof backupTables)[number], Set<string>> = {
+  people: new Set(["id","first_name","middle_name","last_name","nickname","date_of_birth","occupation","city","notes","favorite","archived_at","deleted_at","created_at","updated_at","place_of_birth","gender","father_name","mother_name","phone_numbers","email_addresses","national_id","address","country","education","workplace","blood_group","marital_status","relationship_status","website"]),
+  groups: new Set(["id","name","description","group_type","color","created_at","icon","cover_image","rule_logic"]), tags: new Set(["id","name","color","created_at"]),
+  characteristics: new Set(["id","person_id","category","value","created_at","updated_at"]),
+  custom_field_definitions: new Set(["id","label","section_key","field_type","options_json","position","created_at","updated_at"]), custom_field_values: new Set(["person_id","field_id","value","updated_at"]),
+  group_members: new Set(["group_id","person_id"]), person_tags: new Set(["person_id","tag_id"]), relationship_types: new Set(["id","name","created_at"]),
+  relationships: new Set(["id","person_id","related_person_id","relationship_type_id","description","date_added","notes","created_at","updated_at"]),
+  search_history: new Set(["id","query","match_mode","scope","created_at"]), saved_searches: new Set(["id","name","query","match_mode","scope","created_at","updated_at"]),
+  sources: new Set(["id","person_id","field_key","source_name","source_type","description","collected_date","notes","created_at","updated_at"]),
+  managed_files: new Set(["id","person_id","source_id","field_key","storage_name","original_name","media_type","file_size","description","created_at"]),
+  social_profiles: new Set(["id","person_id","platform","username","profile_url","display_name","associated_email","source_id","notes","created_at","updated_at"]),
+  smart_group_rules: new Set(["id","group_id","field_key","operator","value","value_to","position","created_at"]),
+  activities: new Set(["id","action","entity_type","entity_id","description","created_at"]),
+};
+export type DatabaseSnapshot = { format: "voidmanager.backup"; version: 1; schema_version: 9; created_at: string; tables: Record<string, Record<string, unknown>[]> };
+
+export async function createDatabaseSnapshot(): Promise<DatabaseSnapshot> {
+  const db = await database(); const tables: Record<string, Record<string, unknown>[]> = {};
+  for (const table of backupTables) tables[table] = await db.select<Record<string, unknown>[]>(`SELECT * FROM ${table}`);
+  return { format: "voidmanager.backup", version: 1, schema_version: 9, created_at: new Date().toISOString(), tables };
+}
+
+export async function restoreDatabaseSnapshot(snapshot: DatabaseSnapshot) {
+  if (snapshot.format !== "voidmanager.backup" || snapshot.version !== 1 || snapshot.schema_version !== 9) throw new Error("This backup was created with an incompatible VoidManager database version.");
+  for (const table of backupTables) if (!Array.isArray(snapshot.tables[table])) throw new Error(`The backup is missing the ${table} table.`);
+  const db = await database(); await db.execute("BEGIN IMMEDIATE");
+  try {
+    for (const table of restoreDeleteOrder) await db.execute(`DELETE FROM ${table}`);
+    for (const table of restoreInsertOrder) {
+      for (const row of snapshot.tables[table]) {
+        const columns = Object.keys(row);
+        if (!columns.length || columns.some((column) => !backupColumns[table].has(column))) throw new Error(`The backup contains an invalid ${table} row.`);
+        const values = columns.map((column) => row[column]);
+        if (values.some((value) => value !== null && typeof value !== "string" && typeof value !== "number")) throw new Error(`The backup contains an invalid value in ${table}.`);
+        await db.execute(`INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(",")})`, values as (string | number | null)[]);
+      }
+    }
+    await db.execute("COMMIT");
+  } catch (error) { await db.execute("ROLLBACK"); throw error; }
+}
+
+export function backupFileNames(snapshot: DatabaseSnapshot) {
+  return snapshot.tables.managed_files.map((row) => String(row.storage_name ?? ""));
+}
+
+export async function createLocalBackup(snapshot: DatabaseSnapshot) {
+  const storageNames = backupFileNames(snapshot);
+  return invoke<BackupInfo>("create_backup", { snapshotJson: JSON.stringify(snapshot), storageNames });
+}
+
+export async function listLocalBackups() { return invoke<BackupInfo[]>("list_backups"); }
+export async function readLocalBackup(id: string) { return invoke<string>("read_backup", { backupId: id }); }
+export async function restoreLocalBackupFiles(id: string, storageNames: string[]) { return invoke<string[]>("restore_backup_files", { backupId: id, storageNames }); }
+export async function deleteLocalBackup(id: string) { return invoke<void>("delete_backup", { backupId: id }); }
+
 export async function listActivity(filter = "all", query = "") {
   const db = await database();
   const typeCondition = filter === "all" ? "1=1" : "entity_type=$1";
   const queryCondition = query.trim() ? `${typeCondition} AND description LIKE $${filter === "all" ? 1 : 2} ESCAPE '\\' COLLATE NOCASE` : typeCondition;
   const search = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
   return db.select<Activity[]>(`SELECT * FROM activities WHERE ${queryCondition} ORDER BY created_at DESC LIMIT 250`, query.trim() ? (filter === "all" ? [search] : [filter, search]) : (filter === "all" ? [] : [filter]));
+}
+
+export async function listPersonActivity(personId: string) {
+  const db = await database();
+  return db.select<Activity[]>("SELECT * FROM activities WHERE entity_id=$1 ORDER BY created_at DESC LIMIT 250", [personId]);
 }
 
 export async function listTags() {
@@ -338,7 +401,7 @@ export async function setGroupMember(group: GroupRecord, person: Person, assigne
   if (assigned) await db.execute("INSERT OR IGNORE INTO group_members (group_id,person_id) VALUES ($1,$2)", [group.id, person.id]);
   else await db.execute("DELETE FROM group_members WHERE group_id=$1 AND person_id=$2", [group.id, person.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
-  await logActivity(assigned ? "group.member.added" : "group.member.removed", group.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "group");
+  await logActivity(assigned ? "group.member.added" : "group.member.removed", person.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "person");
 }
 
 export async function listRelationshipTypes() {

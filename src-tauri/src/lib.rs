@@ -22,6 +22,234 @@ fn safe_storage_name(name: &str) -> bool {
         && !name.contains("..")
 }
 
+#[derive(serde::Serialize)]
+struct BackupInfo {
+    id: String,
+    created_at: String,
+    snapshot_bytes: u64,
+    file_count: usize,
+}
+
+fn backup_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let mut path = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?;
+    path.push("Backups");
+    std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+fn safe_backup_id(id: &str) -> bool {
+    id.strip_prefix("backup-")
+        .map(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn create_backup(
+    app: tauri::AppHandle,
+    snapshot_json: String,
+    storage_names: Vec<String>,
+) -> Result<BackupInfo, String> {
+    if snapshot_json.len() > 100 * 1024 * 1024 {
+        return Err("Backup data exceeds the 100 MB limit".into());
+    }
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let id = format!("backup-{timestamp}");
+    let mut destination = backup_root(&app)?;
+    destination.push(&id);
+    std::fs::create_dir(&destination).map_err(|error| error.to_string())?;
+    let result = (|| -> Result<BackupInfo, String> {
+        let snapshot_path = destination.join("voidmanager-data.json");
+        std::fs::write(&snapshot_path, snapshot_json.as_bytes())
+            .map_err(|error| error.to_string())?;
+        let files_directory = destination.join("Files");
+        std::fs::create_dir(&files_directory).map_err(|error| error.to_string())?;
+        let source_directory = managed_files_dir(&app)?;
+        let mut copied = 0;
+        for name in storage_names {
+            if !safe_storage_name(&name) {
+                return Err("Backup contains an invalid attachment name".into());
+            }
+            let source = source_directory.join(&name);
+            let file = std::fs::symlink_metadata(&source).map_err(|error| error.to_string())?;
+            if !file.is_file() || file.file_type().is_symlink() {
+                return Err("Managed attachment is not a regular file".into());
+            }
+            let destination = files_directory.join(&name);
+            std::fs::copy(&source, destination).map_err(|error| error.to_string())?;
+            copied += 1;
+        }
+        let bytes = std::fs::metadata(&snapshot_path)
+            .map_err(|error| error.to_string())?
+            .len();
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_secs()
+            .to_string();
+        Ok(BackupInfo {
+            id: id.clone(),
+            created_at,
+            snapshot_bytes: bytes,
+            file_count: copied,
+        })
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&destination);
+    }
+    result
+}
+
+#[tauri::command]
+fn list_backups(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, String> {
+    let mut backups = Vec::new();
+    for entry in std::fs::read_dir(backup_root(&app)?).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let id = entry.file_name().to_string_lossy().to_string();
+        let metadata =
+            std::fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
+        if !safe_backup_id(&id) || !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let snapshot = entry.path().join("voidmanager-data.json");
+        let snapshot_entry = match std::fs::symlink_metadata(&snapshot) {
+            Ok(file) if file.is_file() && !file.file_type().is_symlink() => file,
+            _ => continue,
+        };
+        let file_directory = entry.path().join("Files");
+        let file_count = std::fs::symlink_metadata(&file_directory)
+            .ok()
+            .filter(|directory| directory.is_dir() && !directory.file_type().is_symlink())
+            .and_then(|_| std::fs::read_dir(file_directory).ok())
+            .map(|files| {
+                files
+                    .filter_map(Result::ok)
+                    .filter(|file| {
+                        std::fs::symlink_metadata(file.path())
+                            .map(|metadata| {
+                                metadata.is_file() && !metadata.file_type().is_symlink()
+                            })
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let created_at = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs().to_string())
+            .unwrap_or_default();
+        backups.push(BackupInfo {
+            id,
+            created_at,
+            snapshot_bytes: snapshot_entry.len(),
+            file_count,
+        });
+    }
+    backups.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    Ok(backups)
+}
+
+#[tauri::command]
+fn read_backup(app: tauri::AppHandle, backup_id: String) -> Result<String, String> {
+    if !safe_backup_id(&backup_id) {
+        return Err("Invalid backup identifier".into());
+    }
+    let mut path = backup_root(&app)?;
+    path.push(backup_id);
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Backup directory is invalid".into());
+    }
+    path.push("voidmanager-data.json");
+    let snapshot_metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    if !snapshot_metadata.is_file()
+        || snapshot_metadata.file_type().is_symlink()
+        || snapshot_metadata.len() > 100 * 1024 * 1024
+    {
+        return Err("Backup snapshot is invalid or exceeds the 100 MB limit".into());
+    }
+    std::fs::read_to_string(path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_backup_files(
+    app: tauri::AppHandle,
+    backup_id: String,
+    storage_names: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if !safe_backup_id(&backup_id) {
+        return Err("Invalid backup identifier".into());
+    }
+    let mut backup_directory = backup_root(&app)?;
+    backup_directory.push(backup_id);
+    let metadata =
+        std::fs::symlink_metadata(&backup_directory).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Backup directory is invalid".into());
+    }
+    let source_directory = backup_directory.join("Files");
+    let files_metadata =
+        std::fs::symlink_metadata(&source_directory).map_err(|error| error.to_string())?;
+    if !files_metadata.is_dir() || files_metadata.file_type().is_symlink() {
+        return Err("Backup attachment directory is invalid".into());
+    }
+    let destination_directory = managed_files_dir(&app)?;
+    let mut restored = Vec::new();
+    let result = (|| -> Result<(), String> {
+        for name in storage_names {
+            if !safe_storage_name(&name) {
+                return Err("Backup contains an invalid attachment name".into());
+            }
+            let source = source_directory.join(&name);
+            let source_metadata =
+                std::fs::symlink_metadata(&source).map_err(|error| error.to_string())?;
+            if !source_metadata.is_file() || source_metadata.file_type().is_symlink() {
+                return Err("Backup attachment is not a regular file".into());
+            }
+            let destination = destination_directory.join(&name);
+            if destination.exists() {
+                if std::fs::read(&destination).map_err(|error| error.to_string())?
+                    != std::fs::read(&source).map_err(|error| error.to_string())?
+                {
+                    return Err("A managed file conflicts with the backup attachment".into());
+                }
+            } else {
+                std::fs::copy(source, destination).map_err(|error| error.to_string())?;
+                restored.push(name);
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for name in &restored {
+            let _ = std::fs::remove_file(destination_directory.join(name));
+        }
+        return Err(error);
+    }
+    Ok(restored)
+}
+
+#[tauri::command]
+fn delete_backup(app: tauri::AppHandle, backup_id: String) -> Result<(), String> {
+    if !safe_backup_id(&backup_id) {
+        return Err("Invalid backup identifier".into());
+    }
+    let path = backup_root(&app)?.join(backup_id);
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Backup directory is invalid".into());
+    }
+    std::fs::remove_dir_all(path).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn store_managed_file(
     app: tauri::AppHandle,
@@ -313,7 +541,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             store_managed_file,
             read_managed_file,
-            delete_managed_file
+            delete_managed_file,
+            create_backup,
+            list_backups,
+            read_backup,
+            restore_backup_files,
+            delete_backup
         ])
         .plugin(
             tauri_plugin_sql::Builder::default()

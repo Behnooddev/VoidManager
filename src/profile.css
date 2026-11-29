@@ -156,3 +156,10 @@
   .profile-overview { grid-template-columns: minmax(0,1.3fr) minmax(220px,.8fr); }
   .characteristic-form { flex-wrap: wrap; }
 }
+.profile-activity-list { display:grid; }
+.profile-activity-list article { display:flex; align-items:center; gap:12px; padding:13px 2px; border-bottom:1px solid #ffffff0d; }
+.profile-activity-icon { flex:none; width:30px; height:30px; display:grid; place-items:center; color:#c4ad63; border:1px solid #b39b4740; background:#c4a7470d; border-radius:8px; }
+.profile-activity-list article>div:nth-child(2) { display:grid; gap:4px; min-width:0; }
+.profile-activity-list strong { overflow:hidden; color:#d7dbd4; font-size:12px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }
+.profile-activity-list small { color:#818981; font-size:10px; }
+.profile-activity-list time { margin-left:auto; flex:none; color:#969d95; font-size:10px; }

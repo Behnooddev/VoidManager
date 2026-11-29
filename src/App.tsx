@@ -9,6 +9,7 @@ import SearchPage from "./SearchPage";
 import ActivityPage from "./ActivityPage";
 import SuggestedGroupsPage from "./SuggestedGroupsPage";
 import DataManagementPage from "./DataManagementPage";
+import SettingsPage from "./SettingsPage";
 
 type Page = "Dashboard" | "All People" | "Recently Added" | "Recently Updated" | "Favorites" | "Archived" | "Trash" | "All Groups" | "Manual Groups" | "Smart Groups" | "Suggested Groups" | "Tags" | "Files & Documents" | "Search" | "Activity" | "Import" | "Export" | "Backup Management" | "Settings";
 
@@ -21,7 +22,8 @@ function timeLabel(date: string) { return new Intl.DateTimeFormat(undefined, { m
 const todayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase();
 
 export default function App() {
-  const [page, setPage] = useState<Page>("Dashboard");
+  const [page, setPage] = useState<Page>(() => { const saved = localStorage.getItem("voidmanager.startPage"); return ["Dashboard", "All People", "Recently Added", "Favorites"].includes(saved ?? "") ? saved as Page : "Dashboard"; });
+  const [confirmDeletes, setConfirmDeletes] = useState(() => localStorage.getItem("voidmanager.confirmDeletes") !== "false");
   const [people, setPeople] = useState<Person[]>([]);
   const [stats, setStats] = useState({ people: 0, groups: 0, tags: 0, activities: [] as Activity[] });
   const [query, setQuery] = useState("");
@@ -64,7 +66,7 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : "Could not save this profile."); }
   }
   async function runPersonAction(person: Person, action: "archive" | "trash" | "restore" | "favorite" | "delete") {
-    if (action === "delete" && !window.confirm(`Permanently delete ${displayName(person)}? This cannot be undone.`)) return;
+    if (action === "delete" && confirmDeletes && !window.confirm(`Permanently delete ${displayName(person)}? This cannot be undone.`)) return;
     try {
       if (action === "favorite") await setFavorite(person);
       else if (action === "delete") await permanentlyDelete(person);
@@ -96,7 +98,7 @@ export default function App() {
       <header className="topbar"><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={13}/><strong>{page}</strong></div><div className="top-actions"><button className="quick-search" onClick={() => {navigate("Search");document.getElementById("global-search")?.focus()}}><Search size={15}/><span>Search everything…</span><kbd><Command size={11}/> K</kbd></button><span className="top-divider"/><div className="offline-state"><span/> Local only</div><button className="icon-button" aria-label="Settings" onClick={() => navigate("Settings")}><Settings2 size={17}/></button></div></header>
       <div className="content-scroll">
         {error && <div className="status-banner"><div className="banner-symbol"><LockKeyhole size={17}/></div><div><strong>{isDesktop ? "Could not open your local database" : "Desktop workspace preview"}</strong><p>{error}</p></div>{isDesktop && <button className="button button-quiet" onClick={() => void refresh()}>Retry</button>}</div>}
-        {selectedPerson ? <PersonProfile person={selectedPerson} onBack={() => { setSelectedPerson(null); void refresh(); }} onEdit={() => openEdit(selectedPerson)} onUpdated={(person) => { setSelectedPerson(person); void refresh(); }}/> : page === "Dashboard" ? <Dashboard stats={stats} busy={busy} onCreate={openCreate} onNavigate={navigate} onRefresh={refresh}/> : isPeoplePage ? <PeoplePage page={page} people={filteredPeople} allCount={people.length} query={query} setQuery={setQuery} busy={busy} onCreate={openCreate} onEdit={openEdit} onOpen={setSelectedPerson} onAction={runPersonAction}/> : page === "Tags" ? <TagsPage/> : page === "All Groups" || page === "Manual Groups" || page === "Smart Groups" ? <GroupsPage page={page}/> : page === "Suggested Groups" ? <SuggestedGroupsPage/> : page === "Search" ? <SearchPage onOpen={setSelectedPerson}/> : page === "Activity" ? <ActivityPage/> : page === "Import" || page === "Export" ? <DataManagementPage mode={page}/> : <ComingSoon page={page} onNavigate={navigate}/>}
+        {selectedPerson ? <PersonProfile person={selectedPerson} onBack={() => { setSelectedPerson(null); void refresh(); }} onEdit={() => openEdit(selectedPerson)} onUpdated={(person) => { setSelectedPerson(person); void refresh(); }}/> : page === "Dashboard" ? <Dashboard stats={stats} busy={busy} onCreate={openCreate} onNavigate={navigate} onRefresh={refresh}/> : isPeoplePage ? <PeoplePage page={page} people={filteredPeople} allCount={people.length} query={query} setQuery={setQuery} busy={busy} onCreate={openCreate} onEdit={openEdit} onOpen={setSelectedPerson} onAction={runPersonAction}/> : page === "Tags" ? <TagsPage/> : page === "All Groups" || page === "Manual Groups" || page === "Smart Groups" ? <GroupsPage page={page}/> : page === "Suggested Groups" ? <SuggestedGroupsPage/> : page === "Search" ? <SearchPage onOpen={setSelectedPerson}/> : page === "Activity" ? <ActivityPage/> : page === "Import" || page === "Export" || page === "Backup Management" ? <DataManagementPage mode={page} onRestored={() => void refresh()}/> : page === "Settings" ? <SettingsPage onNavigate={navigate} confirmDeletes={confirmDeletes} onConfirmDeletesChange={(value) => { localStorage.setItem("voidmanager.confirmDeletes", String(value)); setConfirmDeletes(value); }}/> : <ComingSoon page={page} onNavigate={navigate}/>}
       </div>
     </main>
     {modal && <PersonModal draft={draft} setDraft={setDraft} editing={editing} onClose={() => setModal(false)} onSubmit={submitPerson}/>}

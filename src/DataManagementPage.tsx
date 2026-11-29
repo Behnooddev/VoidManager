@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { ArrowUpRight, Check, FileJson, FileSpreadsheet, Search, ShieldCheck, Upload } from "lucide-react";
-import { displayName, exportPortableProfiles, importPortableProfiles, listPortablePeople, previewImportDuplicates } from "./db";
-import type { ImportDuplicate, Person, PortableProfile } from "./types";
+import { backupFileNames, createDatabaseSnapshot, createLocalBackup, deleteLocalBackup, displayName, exportPortableProfiles, importPortableProfiles, listLocalBackups, listPortablePeople, previewImportDuplicates, readLocalBackup, restoreDatabaseSnapshot, restoreLocalBackupFiles, type DatabaseSnapshot } from "./db";
+import type { BackupInfo, ImportDuplicate, Person, PortableProfile } from "./types";
 import "./data-management.css";
 
-type Mode = "Import" | "Export";
+type Mode = "Import" | "Export" | "Backup Management";
 const csvFields: { key: keyof Person; label: string }[] = [
   { key: "first_name", label: "first_name" }, { key: "middle_name", label: "middle_name" }, { key: "last_name", label: "last_name" }, { key: "nickname", label: "nickname" }, { key: "date_of_birth", label: "date_of_birth" },
   { key: "place_of_birth", label: "place_of_birth" }, { key: "gender", label: "gender" }, { key: "father_name", label: "father_name" }, { key: "mother_name", label: "mother_name" },
@@ -48,7 +49,7 @@ function parseJsonProfiles(source: string): PortableProfile[] {
 function download(name: string, content: string, type: string) { const url = URL.createObjectURL(new Blob([content], { type })); const link = document.createElement("a"); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 function csvCell(value: unknown) { const text = value == null ? "" : String(value); return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; }
 
-export default function DataManagementPage({ mode }: { mode: Mode }) {
+export default function DataManagementPage({ mode, onRestored }: { mode: Mode; onRestored?: () => void }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
@@ -61,8 +62,11 @@ export default function DataManagementPage({ mode }: { mode: Mode }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
 
   useEffect(() => { if (mode !== "Export") return; void listPortablePeople(includeArchived).then((rows) => { setPeople(rows); setSelection(new Set(rows.map((row) => row.id))); }).catch((e: unknown) => setError(e instanceof Error ? e.message : "Unable to load profiles for export.")); }, [mode, includeArchived]);
+  useEffect(() => { if (mode !== "Backup Management") return; void refreshBackups(); }, [mode]);
+  async function refreshBackups() { try { setBackups(await listLocalBackups()); setError(""); } catch (e) { setError(e instanceof Error ? e.message : "Unable to read local backups."); } }
   const visiblePeople = useMemo(() => { const term = query.trim().toLocaleLowerCase(); return people.filter((person) => !term || displayName(person).toLocaleLowerCase().includes(term) || person.email_addresses.toLocaleLowerCase().includes(term)); }, [people, query]);
   async function readImportFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (!file) return;
@@ -94,11 +98,38 @@ export default function DataManagementPage({ mode }: { mode: Mode }) {
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to export selected profiles."); }
     finally { setBusy(false); }
   }
+  async function createBackup() {
+    setBusy(true); setError(""); setNotice("");
+    try { const snapshot = await createDatabaseSnapshot(); const backup = await createLocalBackup(snapshot); setNotice(`Backup created with ${backup.file_count} managed files.`); await refreshBackups(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Unable to create the local backup."); }
+    finally { setBusy(false); }
+  }
+  async function restoreBackup(backup: BackupInfo) {
+    if (!window.confirm(`Restore ${new Date(Number(backup.created_at) * 1000).toLocaleString()}? This replaces current database records. A safety backup of the current workspace will be created first.`)) return;
+    setBusy(true); setError(""); setNotice(""); let copied: string[] = [];
+    try {
+      const current = await createDatabaseSnapshot(); await createLocalBackup(current);
+      const parsed: unknown = JSON.parse(await readLocalBackup(backup.id));
+      if (!parsed || typeof parsed !== "object" || !("tables" in parsed)) throw new Error("The backup snapshot is invalid.");
+      const snapshot = parsed as DatabaseSnapshot;
+      copied = await restoreLocalBackupFiles(backup.id, backupFileNames(snapshot));
+      await restoreDatabaseSnapshot(snapshot);
+      setNotice("Backup restored. A safety copy of the previous workspace is available in this list."); await refreshBackups(); onRestored?.();
+    } catch (e) {
+      for (const storageName of copied) await invoke("delete_managed_file", { storageName }).catch(() => undefined);
+      setError(e instanceof Error ? e.message : "Unable to restore this backup.");
+    } finally { setBusy(false); }
+  }
+  async function removeBackup(backup: BackupInfo) {
+    if (!window.confirm("Delete this backup and its copied attachments from this device?")) return;
+    try { await deleteLocalBackup(backup.id); await refreshBackups(); setNotice("Backup deleted."); }
+    catch (e) { setError(e instanceof Error ? e.message : "Unable to delete this backup."); }
+  }
   const duplicateCount = duplicateRows.filter((row) => row.duplicate).length;
 
-  return <div className="page-wrap data-management-page"><div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> DATA PORTABILITY / LOCAL FILES</div><h1>{mode}<span className="heading-period">.</span></h1><p className="subheading">{mode === "Import" ? "Preview incoming profiles and check likely duplicates before adding." : "Select profiles and choose the portable format to download."}</p></div><div className="data-safe-badge"><ShieldCheck size={13}/> LOCAL WORKSPACE</div></div>
+  return <div className="page-wrap data-management-page"><div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> DATA PORTABILITY / LOCAL FILES</div><h1>{mode}<span className="heading-period">.</span></h1><p className="subheading">{mode === "Import" ? "Preview incoming profiles and check likely duplicates before adding." : mode === "Export" ? "Select profiles and choose the portable format to download." : "Create, restore, and remove full local workspace backups."}</p></div><div className="data-safe-badge"><ShieldCheck size={13}/> LOCAL WORKSPACE</div></div>
     {error && <div className="data-alert">{error}</div>}{notice && <div className="data-notice"><Check size={13}/>{notice}</div>}
-    {mode === "Import" ? <><section className="data-panel"><div className="data-panel-heading"><div><span className="section-kicker">01 / SELECT SOURCE</span><h2>Import people</h2><p>Supported formats: VoidManager JSON export and CSV with column headers.</p></div><label className="button button-primary import-picker"><Upload size={14}/>{busy ? "Reading…" : "Choose file"}<input type="file" accept=".json,.csv,application/json,text/csv" disabled={busy} onChange={(event) => void readImportFile(event)}/></label></div><div className="import-note"><strong>Duplicate handling</strong><span>Potential duplicates match on National ID, email, or name plus date of birth. Existing records are skipped and never overwritten.</span></div>{fileName && <div className="import-file-name"><FileJson size={14}/>{fileName}<span>{importRows.length} valid profiles · {duplicateCount} potential duplicates</span></div>}</section>
+    {mode === "Backup Management" ? <><section className="data-panel backup-create-panel"><div className="data-panel-heading"><div><span className="section-kicker">LOCAL SNAPSHOT / DATABASE + FILES</span><h2>Workspace backups</h2><p>Each backup contains all local database tables and copies the managed attachments. Backups are unencrypted and stay in this device’s app data folder.</p></div><button className="button button-primary" disabled={busy} onClick={() => void createBackup()}><ShieldCheck size={14}/>{busy ? "Working…" : "Create backup"}</button></div><div className="backup-retention-note">Restoring a backup replaces the current workspace. VoidManager first creates a safety copy so you can return to the current state.</div></section><section className="data-panel"><div className="data-panel-heading"><div><span className="section-kicker">BACKUP LIBRARY</span><h2>Available backups</h2><p>{backups.length} local {backups.length === 1 ? "backup" : "backups"}</p></div><button className="text-button" onClick={() => void refreshBackups()}>Refresh list</button></div>{backups.length ? <div className="backup-list">{backups.map((backup) => <article className="backup-row" key={backup.id}><div className="backup-mark"><ShieldCheck size={15}/></div><div className="backup-copy"><strong>{new Date(Number(backup.created_at) * 1000).toLocaleString()}</strong><small>{(backup.snapshot_bytes / (1024 * 1024)).toFixed(2)} MB snapshot · {backup.file_count} managed {backup.file_count === 1 ? "file" : "files"}</small><code>{backup.id}</code></div><div className="backup-actions"><button className="button button-secondary" disabled={busy} onClick={() => void restoreBackup(backup)}>Restore</button><button className="icon-button" disabled={busy} aria-label="Delete backup" onClick={() => void removeBackup(backup)}>×</button></div></article>)}</div> : <div className="backup-empty"><div className="empty-icon"><ShieldCheck size={18}/></div><strong>No backups yet</strong><span>Create a local snapshot before a data migration or when you want a recovery point.</span></div>}</section></> : mode === "Import" ? <><section className="data-panel"><div className="data-panel-heading"><div><span className="section-kicker">01 / SELECT SOURCE</span><h2>Import people</h2><p>Supported formats: VoidManager JSON export and CSV with column headers.</p></div><label className="button button-primary import-picker"><Upload size={14}/>{busy ? "Reading…" : "Choose file"}<input type="file" accept=".json,.csv,application/json,text/csv" disabled={busy} onChange={(event) => void readImportFile(event)}/></label></div><div className="import-note"><strong>Duplicate handling</strong><span>Potential duplicates match on National ID, email, or name plus date of birth. Existing records are skipped and never overwritten.</span></div>{fileName && <div className="import-file-name"><FileJson size={14}/>{fileName}<span>{importRows.length} valid profiles · {duplicateCount} potential duplicates</span></div>}</section>
       {!!importRows.length && <section className="data-panel import-preview"><div className="data-panel-heading"><div><span className="section-kicker">02 / REVIEW BEFORE IMPORT</span><h2>Preview</h2><p>Only profiles without a likely duplicate will be added.</p></div><button className="button button-primary" disabled={busy || importRows.length === duplicateCount} onClick={() => void confirmImport()}><Check size={14}/>{busy ? "Importing…" : "Import profiles"}</button></div><div className="import-preview-table"><table><thead><tr><th>PROFILE</th><th>OCCUPATION</th><th>LOCATION</th><th>STATUS</th></tr></thead><tbody>{importRows.slice(0, 30).map((row, index) => { const duplicate = duplicateRows.find((item) => item.index === index); return <tr key={index}><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(" ") || "Unnamed"}</td><td>{row.occupation || "—"}</td><td>{row.city || row.country || "—"}</td><td><span className={duplicate?.duplicate ? "import-duplicate" : "import-new"}>{duplicate?.duplicate ? `Skip · matches ${duplicate.matched_name}` : "New profile"}</span></td></tr>; })}</tbody></table>{importRows.length > 30 && <div className="import-more">Showing first 30 rows of {importRows.length} profiles.</div>}</div></section>}</> : <><section className="data-panel"><div className="data-panel-heading"><div><span className="section-kicker">01 / CHOOSE RECORDS</span><h2>Profiles to export</h2><p>Choose individual records; archived profiles are optional.</p></div></div><div className="export-controls"><label className="export-search"><Search size={14}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a profile…"/></label><label className="export-check"><input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)}/> Include archived</label><button className="text-button" onClick={() => setSelection(new Set(visiblePeople.map((person) => person.id)))}>Select visible</button><button className="text-button" onClick={() => setSelection(new Set())}>Clear selection</button><span>{selection.size} selected</span></div><div className="export-people-list">{visiblePeople.map((person) => <label key={person.id}><input type="checkbox" checked={selection.has(person.id)} onChange={(event) => setSelection((current) => { const next = new Set(current); if (event.target.checked) next.add(person.id); else next.delete(person.id); return next; })}/><span><strong>{displayName(person)}</strong><small>{person.email_addresses || person.occupation || "Profile"}</small></span></label>)}{!visiblePeople.length && <div className="export-empty">No profiles match this filter.</div>}</div></section><section className="data-panel"><div className="data-panel-heading"><div><span className="section-kicker">02 / PICK FORMAT</span><h2>Export data</h2><p>JSON can include profile characteristics and tags. CSV contains built-in profile fields.</p></div></div><div className="export-options"><label><input type="checkbox" checked={withCharacteristics} onChange={(event) => setWithCharacteristics(event.target.checked)}/> Include characteristics in JSON</label><label><input type="checkbox" checked={withTags} onChange={(event) => setWithTags(event.target.checked)}/> Include tags in JSON</label></div><div className="export-buttons"><button className="button button-secondary" disabled={busy || !selection.size} onClick={() => void exportData("csv")}><FileSpreadsheet size={14}/> Export CSV</button><button className="button button-primary" disabled={busy || !selection.size} onClick={() => void exportData("json")}><ArrowUpRight size={14}/> Export JSON</button></div></section></>}
   </div>;
 }
