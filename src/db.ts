@@ -10,6 +10,12 @@ export function database() {
   return connection;
 }
 
+export async function verifyDatabaseIntegrity() {
+  const db = await database();
+  const result = await db.select<{ integrity_check: string }[]>("PRAGMA integrity_check");
+  return result.length === 1 && result[0].integrity_check === "ok";
+}
+
 export async function listPeople(scope: "active" | "archived" | "trash" | "favorites" | "recently-added" | "recently-updated" = "active"): Promise<Person[]> {
   const db = await database();
   if (scope === "recently-added") return db.select<Person[]>("SELECT * FROM people WHERE archived_at IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 50");
@@ -22,7 +28,7 @@ export async function listPeople(scope: "active" | "archived" | "trash" | "favor
 
 export async function getDashboardData() {
   const db = await database();
-  const [[people], [groups], [tags], activities, [files], [completion]] = await Promise.all([
+  const [[people], [groups], [tags], activities, [files], [completion], [smartGroups]] = await Promise.all([
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM people WHERE archived_at IS NULL AND deleted_at IS NULL"),
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM groups"),
     db.select<{ count: number }[]>("SELECT COUNT(*) as count FROM tags"),
@@ -34,8 +40,9 @@ export async function getDashboardData() {
        CASE WHEN city<>'' THEN 1 ELSE 0 END + CASE WHEN phone_numbers<>'' THEN 1 ELSE 0 END +
        CASE WHEN email_addresses<>'' THEN 1 ELSE 0 END + CASE WHEN country<>'' THEN 1 ELSE 0 END) / 8.0
     ) * 100),0) AS percent FROM people WHERE archived_at IS NULL AND deleted_at IS NULL`),
+    db.select<{ count: number }[]>("SELECT COUNT(*) AS count FROM groups WHERE group_type='smart'"),
   ]);
-  return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities, files: files?.count ?? 0, storageBytes: files?.bytes ?? 0, completion: completion?.percent ?? 0 };
+  return { people: people?.count ?? 0, groups: groups?.count ?? 0, smartGroups: smartGroups?.count ?? 0, tags: tags?.count ?? 0, activities, files: files?.count ?? 0, storageBytes: files?.bytes ?? 0, completion: completion?.percent ?? 0 };
 }
 
 export async function listPortablePeople(includeArchived = false) {
@@ -468,7 +475,7 @@ export async function setGroupMember(group: GroupRecord, person: Person, assigne
   if (assigned) await db.execute("INSERT OR IGNORE INTO group_members (group_id,person_id) VALUES ($1,$2)", [group.id, person.id]);
   else await db.execute("DELETE FROM group_members WHERE group_id=$1 AND person_id=$2", [group.id, person.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
-  await logActivity(assigned ? "group.member.added" : "group.member.removed", person.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "person");
+  await logActivity(assigned ? "group.member.added" : "group.member.removed", person.id, `${assigned ? "Added" : "Removed"} ${displayName(person)} ${assigned ? "to" : "from"} “${group.name}”`, "group");
 }
 
 export async function listRelationshipTypes() {
@@ -589,19 +596,19 @@ export async function saveProfileSource(personId: string, source: Pick<ProfileSo
   if (!source.source_name.trim()) throw new Error("Enter a source name.");
   if (existingId) {
     await db.execute("UPDATE sources SET field_key=$1,source_name=$2,source_type=$3,description=$4,collected_date=$5,notes=$6,updated_at=CURRENT_TIMESTAMP WHERE id=$7 AND person_id=$8", [source.field_key, source.source_name.trim(), source.source_type, source.description.trim(), source.collected_date, source.notes.trim(), existingId, personId]);
-    await logActivity("source.updated", existingId, `Updated source “${source.source_name.trim()}”`, "source");
+    await logActivity("source.updated", personId, `Updated source “${source.source_name.trim()}”`, "source");
     return existingId;
   }
   const id = crypto.randomUUID();
   await db.execute("INSERT INTO sources (id,person_id,field_key,source_name,source_type,description,collected_date,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [id, personId, source.field_key, source.source_name.trim(), source.source_type, source.description.trim(), source.collected_date, source.notes.trim()]);
-  await logActivity("source.created", id, `Added source “${source.source_name.trim()}”`, "source");
+  await logActivity("source.created", personId, `Added source “${source.source_name.trim()}”`, "source");
   return id;
 }
 
 export async function deleteProfileSource(source: ProfileSource) {
   const db = await database();
   await db.execute("DELETE FROM sources WHERE id=$1", [source.id]);
-  await logActivity("source.deleted", source.id, `Deleted source “${source.source_name}”`, "source");
+  await logActivity("source.deleted", source.person_id, `Deleted source “${source.source_name}”`, "source");
 }
 
 export async function listManagedFiles(personId: string) {
@@ -644,19 +651,19 @@ export async function getPerson(personId: string) {
 export async function addManagedFile(file: Omit<ManagedFile, "created_at">) {
   const db = await database();
   await db.execute("INSERT INTO managed_files (id,person_id,source_id,field_key,storage_name,original_name,media_type,file_size,description) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [file.id, file.person_id, file.source_id, file.field_key, file.storage_name, file.original_name, file.media_type, file.file_size, file.description]);
-  await logActivity("file.attached", file.id, `Added file “${file.original_name}”`, "file");
+  await logActivity("file.attached", file.person_id, `Added file “${file.original_name}”`, "file");
 }
 
 export async function updateManagedFileDescription(file: ManagedFile, description: string) {
   const db = await database();
   await db.execute("UPDATE managed_files SET description=$1 WHERE id=$2", [description.trim(), file.id]);
-  await logActivity("file.updated", file.id, `Updated file details for “${file.original_name}”`, "file");
+  await logActivity("file.updated", file.person_id, `Updated file details for “${file.original_name}”`, "file");
 }
 
 export async function removeManagedFile(file: ManagedFile) {
   const db = await database();
   await db.execute("DELETE FROM managed_files WHERE id=$1", [file.id]);
-  await logActivity("file.deleted", file.id, `Removed file “${file.original_name}”`, "file");
+  await logActivity("file.deleted", file.person_id, `Removed file “${file.original_name}”`, "file");
 }
 
 export async function listSocialProfiles(personId: string) {
@@ -674,17 +681,17 @@ export async function saveSocialProfile(personId: string, profile: Pick<SocialPr
   }
   if (existingId) {
     await db.execute("UPDATE social_profiles SET platform=$1,username=$2,profile_url=$3,display_name=$4,associated_email=$5,source_id=$6,notes=$7,updated_at=CURRENT_TIMESTAMP WHERE id=$8 AND person_id=$9", [profile.platform.trim(), profile.username.trim(), profile.profile_url.trim(), profile.display_name.trim(), profile.associated_email.trim(), profile.source_id, profile.notes.trim(), existingId, personId]);
-    await logActivity("social_profile.updated", existingId, `Updated ${profile.platform.trim()} social profile`, "social_profile"); return existingId;
+    await logActivity("social_profile.updated", personId, `Updated ${profile.platform.trim()} social profile`, "social_profile"); return existingId;
   }
   const id = crypto.randomUUID();
   await db.execute("INSERT INTO social_profiles (id,person_id,platform,username,profile_url,display_name,associated_email,source_id,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [id, personId, profile.platform.trim(), profile.username.trim(), profile.profile_url.trim(), profile.display_name.trim(), profile.associated_email.trim(), profile.source_id, profile.notes.trim()]);
-  await logActivity("social_profile.created", id, `Added ${profile.platform.trim()} social profile`, "social_profile"); return id;
+  await logActivity("social_profile.created", personId, `Added ${profile.platform.trim()} social profile`, "social_profile"); return id;
 }
 
 export async function deleteSocialProfile(profile: SocialProfile) {
   const db = await database();
   await db.execute("DELETE FROM social_profiles WHERE id=$1", [profile.id]);
-  await logActivity("social_profile.deleted", profile.id, `Removed ${profile.platform} social profile`, "social_profile");
+  await logActivity("social_profile.deleted", profile.person_id, `Removed ${profile.platform} social profile`, "social_profile");
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {
@@ -769,6 +776,7 @@ export async function saveCustomFieldValue(person: Person, field: CustomField, v
     [person.id, field.id, value],
   );
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
+  await logActivity("person.custom_field.updated", person.id, `Updated “${field.label}” for ${displayName(person)}`);
 }
 
 export async function deleteCustomField(field: CustomField) {
@@ -781,6 +789,7 @@ export async function setFavorite(person: Person) {
   const db = await database();
   const favorite = person.favorite ? 0 : 1;
   await db.execute("UPDATE people SET favorite=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2", [favorite, person.id]);
+  await logActivity(favorite ? "person.favorited" : "person.unfavorited", person.id, `${favorite ? "Added" : "Removed"} ${displayName(person)} ${favorite ? "to" : "from"} favorites`);
 }
 
 export async function movePerson(person: Person, target: "archive" | "trash" | "restore") {

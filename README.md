@@ -9,7 +9,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Tauri 2 + React + TypeScript + Vite desktop shell.
 - SQLite database initialized through a versioned migration in the application local data directory.
 - Local people records with create, edit, search, favorite, archive, trash, restore, and confirmed permanent-delete actions.
-- Dedicated person profile with overview, personal data, and characteristics sections. Personal details and characteristics are stored in SQLite through a second migration.
+- Dedicated person profiles with local profile pictures, overview, personal data, characteristics, and per-profile activity history. Personal details and characteristics are stored in SQLite through versioned migrations.
 - Reusable custom-field definitions and per-person values are stored separately from the fixed people columns. Text, multiline, number, date, boolean, email, phone, URL, single-choice, and multiple-choice types are supported.
 - Tag library supports create, rename, color changes, search, person assignment, and confirmed deletion.
 - Manual groups support create, edit, color and icon selection, membership search, multi-profile membership, and profile-level assignment.
@@ -23,6 +23,7 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Dashboard counts and a browsable, filterable local activity history for profile and workspace changes.
 - People import supports CSV and profile JSON with a preview and duplicate skipping. Complete-workspace JSON import/export carries all 17 database tables and managed attachment contents; importing replaces the workspace only after explicit confirmation and an automatic safety backup. Profile exports support CSV and JSON, with characteristics and tags available in JSON.
 - Backup Management creates a full local table snapshot with copies of managed files, restores a selected snapshot after creating a safety backup, and supports deleting old backups. Backups are not encrypted.
+- Settings stores startup-page and deletion-confirmation preferences locally and exposes an SQLite integrity check.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
