@@ -609,6 +609,26 @@ export async function listManagedFiles(personId: string) {
   return db.select<ManagedFile[]>("SELECT * FROM managed_files WHERE person_id=$1 ORDER BY created_at DESC", [personId]);
 }
 
+export async function getProfilePhoto(personId: string) {
+  const db = await database();
+  const rows = await db.select<ManagedFile[]>("SELECT * FROM managed_files WHERE person_id=$1 AND field_key='profile_picture' ORDER BY created_at DESC LIMIT 1", [personId]);
+  return rows[0] ?? null;
+}
+
+export async function saveProfilePhoto(person: Person, file: File) {
+  if (!file.type.startsWith("image/")) throw new Error("Choose an image file for the profile picture.");
+  if (file.size > 25 * 1024 * 1024) throw new Error("Profile pictures must be 25 MB or smaller.");
+  const db = await database(); const existing = await getProfilePhoto(person.id);
+  const extension = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) : "img";
+  const storageName = `${crypto.randomUUID()}.${extension || "img"}`;
+  await invoke("store_managed_file", { storageName, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) });
+  try {
+    await db.execute("INSERT INTO managed_files (id,person_id,field_key,storage_name,original_name,media_type,file_size,description) VALUES ($1,$2,'profile_picture',$3,$4,$5,$6,'Profile picture')", [crypto.randomUUID(), person.id, storageName, file.name, file.type, file.size]);
+  } catch (error) { await invoke("delete_managed_file", { storageName }).catch(() => undefined); throw error; }
+  if (existing) { await removeManagedFile(existing); await invoke("delete_managed_file", { storageName: existing.storage_name }); }
+  await logActivity("person.photo.updated", person.id, `Updated profile picture for ${displayName(person)}`);
+}
+
 export async function listAllManagedFiles() {
   const db = await database();
   return db.select<(ManagedFile & { person_name: string })[]>(`SELECT f.*, TRIM(p.first_name || ' ' || p.middle_name || ' ' || p.last_name) AS person_name

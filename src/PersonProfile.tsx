@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, BriefcaseBusiness, CalendarDays, Check, ChevronRight, CircleUserRound, FileText, Heart, MapPin, MoreHorizontal, Plus, ShieldCheck, Tag as TagIcon, Trash2, UserRound, UsersRound, Clock3 } from "lucide-react";
-import { addCharacteristic, addCustomField, addRelationshipType, deleteCustomField, deleteRelationship, displayName, listCharacteristics, listCustomFields, listPersonTags, listPersonGroups, listGroups, listRelationships, listRelationshipTypes, listTags, listPeople, listPersonActivity, removeCharacteristic, saveCustomFieldValue, saveRelationship, setGroupMember, setPersonTag, updatePersonalDetails } from "./db";
+import { addCharacteristic, addCustomField, addRelationshipType, deleteCustomField, deleteRelationship, displayName, getProfilePhoto, listCharacteristics, listCustomFields, listPersonTags, listPersonGroups, listGroups, listRelationships, listRelationshipTypes, listTags, listPeople, listPersonActivity, removeCharacteristic, saveCustomFieldValue, saveRelationship, saveProfilePhoto, setGroupMember, setPersonTag, updatePersonalDetails } from "./db";
 import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, PersonalDetails, Person, PersonTag, RelationshipRecord, RelationshipType, TagRecord } from "./types";
 import ProfileDocuments from "./ProfileDocuments";
 import SocialData from "./SocialData";
@@ -45,6 +46,7 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
   const [relationshipTypes, setRelationshipTypes] = useState<RelationshipType[]>([]);
   const [relationships, setRelationships] = useState<RelationshipRecord[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState("");
   const [relationshipPeople, setRelationshipPeople] = useState<Person[]>([]);
   const [relationshipModal, setRelationshipModal] = useState(false);
   const [editingRelationship, setEditingRelationship] = useState<RelationshipRecord | null>(null);
@@ -62,6 +64,12 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
   const [error, setError] = useState("");
 
   useEffect(() => { setDetails(blankDetails(person)); }, [person]);
+  useEffect(() => {
+    let cancelled = false; let loadedUrl = "";
+    void (async () => { const photo = await getProfilePhoto(person.id); if (!photo) { if (!cancelled) setProfilePhotoUrl(""); return; } const bytes = await invoke<number[]>("read_managed_file", { storageName: photo.storage_name }); loadedUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: photo.media_type })); if (cancelled) URL.revokeObjectURL(loadedUrl); else setProfilePhotoUrl(loadedUrl); })().catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : "Unable to load the profile picture."); });
+    return () => { cancelled = true; if (loadedUrl) URL.revokeObjectURL(loadedUrl); };
+  }, [person.id]);
+  useEffect(() => () => { if (profilePhotoUrl) URL.revokeObjectURL(profilePhotoUrl); }, [profilePhotoUrl]);
   useEffect(() => {
     if (activeTab !== "Personal Data") return;
     void listCustomFields(person.id).then((fields) => {
@@ -181,6 +189,14 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
     catch (e) { setError(e instanceof Error ? e.message : "Unable to remove this relationship."); }
   }
 
+  async function changeProfilePhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (!file) return;
+    setSaving(true); setError("");
+    try { await saveProfilePhoto(person, file); setProfilePhotoUrl(URL.createObjectURL(file)); setMessage("Profile picture updated"); }
+    catch (e) { setError(e instanceof Error ? e.message : "Unable to update the profile picture."); }
+    finally { setSaving(false); }
+  }
+
   function renderCustomValue(field: CustomField) {
     const current = customValues[field.id] ?? "";
     const update = (next: string) => setCustomValues((values) => ({ ...values, [field.id]: next }));
@@ -195,7 +211,7 @@ export default function PersonProfile({ person, onBack, onEdit, onUpdated }: { p
 
   return <div className="profile-page">
     <div className="profile-back-row"><button className="back-link" onClick={onBack}><ArrowLeft size={15}/> People directory</button><span className="profile-crumb-sep">/</span><span>{displayName(person)}</span></div>
-    <section className="profile-hero"><div className="profile-avatar">{initials(person)}</div><div className="profile-hero-copy"><div className="eyebrow"><span className="eyebrow-line"/> PERSON PROFILE</div><h1>{displayName(person)}<span className="heading-period">.</span></h1><p>{person.nickname ? `“${person.nickname}”` : "Personal record"}{person.occupation ? ` · ${person.occupation}` : ""}{person.city ? ` · ${person.city}` : ""}</p></div><div className="profile-hero-actions"><span className="profile-private"><ShieldCheck size={14}/> Stored locally</span><button className="button button-secondary" onClick={onEdit}>Edit name & notes</button></div></section>
+    <section className="profile-hero"><div className="profile-avatar">{profilePhotoUrl ? <img src={profilePhotoUrl} alt=""/> : initials(person)}</div><div className="profile-hero-copy"><div className="eyebrow"><span className="eyebrow-line"/> PERSON PROFILE</div><h1>{displayName(person)}<span className="heading-period">.</span></h1><p>{person.nickname ? `“${person.nickname}”` : "Personal record"}{person.occupation ? ` · ${person.occupation}` : ""}{person.city ? ` · ${person.city}` : ""}</p></div><div className="profile-hero-actions"><span className="profile-private"><ShieldCheck size={14}/> Stored locally</span><label className="button button-secondary profile-photo-picker">{saving ? "Saving…" : "Profile photo"}<input type="file" accept="image/*" disabled={saving} onChange={(event) => void changeProfilePhoto(event)}/></label><button className="button button-secondary" onClick={onEdit}>Edit name & notes</button></div></section>
     <nav className="profile-tabs" aria-label="Profile sections">{tabs.map((tab) => <button key={tab} className={activeTab === tab ? "selected" : ""} onClick={() => setActiveTab(tab)}>{tab}</button>)}</nav>
     {error && <div className="profile-message profile-error">{error}</div>}{message && !error && <div className="profile-message"><Check size={13}/>{message}</div>}
     {activeTab === "Overview" && <Overview person={person} items={items} onTab={setActiveTab}/>}
