@@ -16,12 +16,13 @@ VoidManager is an offline-first Windows desktop information manager. The current
 - Relationships can be recorded between profiles with editable relationship types, descriptions, dates, and notes. The initial set includes family member, friend, colleague, classmate, and business partner.
 - Files can be copied into managed local storage, previewed when supported, described, associated with profile fields, and linked to a documented source as evidence. Each file is limited to 25 MB.
 - Sources can be recorded against a profile field with a name, type, description, collection date, notes, and linked evidence files. Source records document provenance and do not imply verification.
-- Advanced local search covers personal data, characteristics, custom fields, relationships, groups, and tags. It supports partial or exact matching, archived profiles, recent search history, and saved searches.
-- Dashboard counts and a local activity log for profile changes.
+- Social profile records can store a platform, username, link, display name, associated email, notes, and an optional source. The app performs no external discovery.
+- Advanced local search covers personal data, characteristics, custom fields, relationships, groups, tags, files, sources, and social records. It supports partial or exact matching, archived profiles, recent search history, and saved searches.
+- Dashboard counts and a browsable, filterable local activity history for profile and workspace changes.
 - Dark VoidRoot design system with a warm ambient accent; the app makes no runtime font or other external network requests.
 - Version is `0.1.0` in the frontend and Tauri package metadata.
 
-Smart and suggested groups, social data, import/export, backups, activity browsing, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
+Smart and suggested groups, import/export, backups, and the remaining profile sections are roadmap items and are labeled as unfinished in the UI.
 
 ## Development
 
@@ -38,13 +39,13 @@ Create a Windows installer with:
 npm run tauri build
 ```
 
-The database is named `voidmanager.db` and is managed by the Tauri SQL plugin under `%LOCALAPPDATA%\VoidRoot\VoidManager`. Managed files are stored under `Documents\Files` inside the same local data directory. Versioned migrations currently cover seven schema versions. User data is not stored beside the installed binaries.
+The database is named `voidmanager.db` and is managed by the Tauri SQL plugin under `%LOCALAPPDATA%\VoidRoot\VoidManager`. Managed files are stored under `Documents\Files` inside the same local data directory. Versioned migrations currently cover eight schema versions. User data is not stored beside the installed binaries.
 
 ## Roadmap
 
 1. Complete the reusable UI system and primary navigation.
-2. Add social data and complete smart and suggested groups.
-3. Add activity browsing, import/export, and backups.
+2. Complete smart and suggested groups.
+3. Add import/export and backups.
 4. Complete remaining profile sections and release preparation.
 5. Perform the dedicated security-hardening phase before making any encryption claims.
 

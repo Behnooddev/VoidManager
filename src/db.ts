@@ -1,6 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, TagRecord } from "./types";
+import type { Activity, Characteristic, CustomField, CustomFieldType, GroupRecord, ManagedFile, PersonalDetails, Person, PersonDraft, PersonTag, ProfileSource, RelationshipRecord, RelationshipType, SavedSearch, SearchHistory, SearchMatchMode, SearchScope, SocialProfile, TagRecord } from "./types";
 
 let connection: Promise<Database> | undefined;
 export const isDesktop = isTauri();
@@ -29,6 +29,14 @@ export async function getDashboardData() {
     db.select<Activity[]>("SELECT * FROM activities ORDER BY created_at DESC LIMIT 6"),
   ]);
   return { people: people?.count ?? 0, groups: groups?.count ?? 0, tags: tags?.count ?? 0, activities };
+}
+
+export async function listActivity(filter = "all", query = "") {
+  const db = await database();
+  const typeCondition = filter === "all" ? "1=1" : "entity_type=$1";
+  const queryCondition = query.trim() ? `${typeCondition} AND description LIKE $${filter === "all" ? 1 : 2} ESCAPE '\\' COLLATE NOCASE` : typeCondition;
+  const search = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
+  return db.select<Activity[]>(`SELECT * FROM activities WHERE ${queryCondition} ORDER BY created_at DESC LIMIT 250`, query.trim() ? (filter === "all" ? [search] : [filter, search]) : (filter === "all" ? [] : [filter]));
 }
 
 export async function listTags() {
@@ -74,7 +82,7 @@ export async function setPersonTag(person: Person, tag: PersonTag, assigned: boo
   if (assigned) await db.execute("INSERT OR IGNORE INTO person_tags (person_id, tag_id) VALUES ($1,$2)", [person.id, tag.id]);
   else await db.execute("DELETE FROM person_tags WHERE person_id=$1 AND tag_id=$2", [person.id, tag.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1", [person.id]);
-  await logActivity(assigned ? "tag.assigned" : "tag.unassigned", person.id, `${assigned ? "Added" : "Removed"} tag “${tag.name}” ${assigned ? "to" : "from"} ${displayName(person)}`);
+  await logActivity(assigned ? "tag.assigned" : "tag.unassigned", person.id, `${assigned ? "Added" : "Removed"} tag “${tag.name}” ${assigned ? "to" : "from"} ${displayName(person)}`, "tag");
 }
 
 export async function listGroups(type?: GroupRecord["group_type"]) {
@@ -166,14 +174,14 @@ export async function saveRelationship(person: Person, relatedPersonId: string, 
     await db.execute("INSERT INTO relationships (id,person_id,related_person_id,relationship_type_id,description,date_added,notes) VALUES ($1,$2,$3,$4,$5,$6,$7)", [crypto.randomUUID(), person.id, relatedPersonId, relationshipTypeId, description.trim(), dateAdded, notes.trim()]);
   }
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 OR id=$2", [person.id, relatedPersonId]);
-  await logActivity(existing ? "relationship.updated" : "relationship.created", person.id, `${existing ? "Updated" : "Added"} a relationship for ${displayName(person)}`);
+  await logActivity(existing ? "relationship.updated" : "relationship.created", person.id, `${existing ? "Updated" : "Added"} a relationship for ${displayName(person)}`, "relationship");
 }
 
 export async function deleteRelationship(person: Person, relation: RelationshipRecord) {
   const db = await database();
   await db.execute("DELETE FROM relationships WHERE id=$1", [relation.id]);
   await db.execute("UPDATE people SET updated_at=CURRENT_TIMESTAMP WHERE id=$1 OR id=$2", [relation.person_id, relation.related_person_id]);
-  await logActivity("relationship.deleted", person.id, `Removed the ${relation.type_name.toLocaleLowerCase()} relationship from ${displayName(person)}`);
+  await logActivity("relationship.deleted", person.id, `Removed the ${relation.type_name.toLocaleLowerCase()} relationship from ${displayName(person)}`, "relationship");
 }
 
 export async function searchPeople(query: string, mode: SearchMatchMode, scope: SearchScope, includeArchived = false) {
@@ -191,6 +199,7 @@ export async function searchPeople(query: string, mode: SearchMatchMode, scope: 
   if (scope === "all" || scope === "relationships") conditions.push(`EXISTS (SELECT 1 FROM relationships r JOIN relationship_types rt ON rt.id=r.relationship_type_id JOIN people other ON other.id=CASE WHEN r.person_id=p.id THEN r.related_person_id ELSE r.person_id END WHERE (r.person_id=p.id OR r.related_person_id=p.id) AND (${match("rt.name")} OR ${match("r.description")} OR ${match("other.first_name")} OR ${match("other.last_name")}))`);
   if (scope === "all" || scope === "groups_tags") conditions.push(`(EXISTS (SELECT 1 FROM person_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.person_id=p.id AND ${match("t.name")}) OR EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.person_id=p.id AND ${match("g.name")}))`);
   if (scope === "all" || scope === "files_sources") conditions.push(`(EXISTS (SELECT 1 FROM managed_files f WHERE f.person_id=p.id AND (${match("f.original_name")} OR ${match("f.description")})) OR EXISTS (SELECT 1 FROM sources s WHERE s.person_id=p.id AND (${match("s.source_name")} OR ${match("s.source_type")} OR ${match("s.description")} OR ${match("s.notes")})))`);
+  if (scope === "all" || scope === "social") conditions.push(`EXISTS (SELECT 1 FROM social_profiles sp WHERE sp.person_id=p.id AND (${match("sp.platform")} OR ${match("sp.username")} OR ${match("sp.profile_url")} OR ${match("sp.display_name")} OR ${match("sp.associated_email")} OR ${match("sp.notes")}))`);
   return db.select<Person[]>(
     `SELECT DISTINCT p.* FROM people p WHERE p.deleted_at IS NULL ${includeArchived ? "" : "AND p.archived_at IS NULL"} AND (${conditions.join(" OR ")}) ORDER BY p.updated_at DESC LIMIT 250`,
     [value],
@@ -276,6 +285,34 @@ export async function removeManagedFile(file: ManagedFile) {
   const db = await database();
   await db.execute("DELETE FROM managed_files WHERE id=$1", [file.id]);
   await logActivity("file.deleted", file.id, `Removed file “${file.original_name}”`, "file");
+}
+
+export async function listSocialProfiles(personId: string) {
+  const db = await database();
+  return db.select<SocialProfile[]>("SELECT * FROM social_profiles WHERE person_id=$1 ORDER BY platform COLLATE NOCASE, username COLLATE NOCASE", [personId]);
+}
+
+export async function saveSocialProfile(personId: string, profile: Pick<SocialProfile, "platform" | "username" | "profile_url" | "display_name" | "associated_email" | "source_id" | "notes">, existingId?: string) {
+  const db = await database();
+  if (!profile.platform.trim()) throw new Error("Enter a social platform.");
+  if (profile.profile_url.trim()) {
+    let parsed: URL;
+    try { parsed = new URL(profile.profile_url.trim()); } catch { throw new Error("Enter a valid social profile URL."); }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Social profile links must use HTTP or HTTPS.");
+  }
+  if (existingId) {
+    await db.execute("UPDATE social_profiles SET platform=$1,username=$2,profile_url=$3,display_name=$4,associated_email=$5,source_id=$6,notes=$7,updated_at=CURRENT_TIMESTAMP WHERE id=$8 AND person_id=$9", [profile.platform.trim(), profile.username.trim(), profile.profile_url.trim(), profile.display_name.trim(), profile.associated_email.trim(), profile.source_id, profile.notes.trim(), existingId, personId]);
+    await logActivity("social_profile.updated", existingId, `Updated ${profile.platform.trim()} social profile`, "social_profile"); return existingId;
+  }
+  const id = crypto.randomUUID();
+  await db.execute("INSERT INTO social_profiles (id,person_id,platform,username,profile_url,display_name,associated_email,source_id,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [id, personId, profile.platform.trim(), profile.username.trim(), profile.profile_url.trim(), profile.display_name.trim(), profile.associated_email.trim(), profile.source_id, profile.notes.trim()]);
+  await logActivity("social_profile.created", id, `Added ${profile.platform.trim()} social profile`, "social_profile"); return id;
+}
+
+export async function deleteSocialProfile(profile: SocialProfile) {
+  const db = await database();
+  await db.execute("DELETE FROM social_profiles WHERE id=$1", [profile.id]);
+  await logActivity("social_profile.deleted", profile.id, `Removed ${profile.platform} social profile`, "social_profile");
 }
 
 async function logActivity(action: string, id: string, description: string, entityType = "person") {

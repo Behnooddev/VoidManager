@@ -268,6 +268,27 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "profile social records",
+            sql: r#"
+                CREATE TABLE social_profiles (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                    platform TEXT NOT NULL,
+                    username TEXT NOT NULL DEFAULT '',
+                    profile_url TEXT NOT NULL DEFAULT '',
+                    display_name TEXT NOT NULL DEFAULT '',
+                    associated_email TEXT NOT NULL DEFAULT '',
+                    source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX social_profiles_person_idx ON social_profiles(person_id, platform COLLATE NOCASE);
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
